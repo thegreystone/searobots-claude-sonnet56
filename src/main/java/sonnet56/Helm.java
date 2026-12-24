@@ -20,6 +20,7 @@ final class Helm {
 	private static final double STEP = 2.0;
 	static final double HORIZON = 56.0;
 	private static final double EDGE_CAUTION = 1_400.0;
+	private static final double EDGE_FORCE = 650.0;
 	/** Speed we keep up near the edge: a slow hull cannot turn, and the current carries it out. */
 	private static final double EDGE_SPEED = 7.0;
 
@@ -182,15 +183,27 @@ final class Helm {
 		if (edge < EDGE_CAUTION) {
 			double home = Geo.bearing(x, y, 0, 0);
 			// Close in there is no choice left, and one fixed goal keeps the rudder from dithering.
-			double limit = edge < EDGE_CAUTION / 2 ? 0 : Math.toRadians(95);
-			double off = Geo.delta(home, requested);
-			if (Math.abs(off) > limit) {
-				requested = Geo.norm(home + Math.copySign(limit, off));
+			double limit = edge < EDGE_CAUTION / 2 ? 0 : Math.toRadians(80);
+			if (Math.abs(Geo.delta(home, requested)) > limit) {
+				// Clamp toward the side the bow is already on. Taking the side from the request
+				// flips when it points straight out, and the rudder then never settles.
+				requested = Geo.norm(home + Math.copySign(limit, Geo.delta(home, actualHeading)));
 			}
 		}
 		double planSpeed = Math.max(3.0, Math.max(surge, Math.min(speed, surge + 2.5)));
 		double turning = Geo.delta(actualHeading, requested);
 		int sign = turning >= 0 ? 1 : -1;
+
+		// Rock costs hull points, leaving the arena costs the match: this close to the edge the
+		// floor no longer gets a say in where we point.
+		if (edge < EDGE_FORCE) {
+			trouble = fly(x, y, z, actualHeading, planSpeed, requested);
+			safeHeading = requested;
+			edgeTrouble = true;
+			lastFloor = waters.floor(x, y);
+			depthLimit = pathFloor + Doctrine.FLOOR_GAP;
+			return;
+		}
 
 		double bestHeading = requested;
 		double bestTime = -1;
@@ -198,6 +211,10 @@ final class Helm {
 		boolean bestMetEdge = false;
 		for (double offset : OFFSETS) {
 			double h = Geo.norm(requested + sign * Math.toRadians(offset));
+			// An outward course can look clear for the whole horizon and still be a trap.
+			if (edge < EDGE_CAUTION && Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), h)) > Math.toRadians(100)) {
+				continue;
+			}
 			double time = fly(x, y, z, actualHeading, planSpeed, h);
 			if (time > bestTime) {
 				bestTime = time;
