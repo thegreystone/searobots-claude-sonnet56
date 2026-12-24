@@ -157,7 +157,7 @@ public final class SonnetSubmarine implements SubmarineController {
 				mode = Mode.OPEN;
 				heading = toEnemy + Math.PI + side * Math.toRadians(25);
 				speed = Doctrine.APPROACH_SPEED;
-			} else if (readyToShoot(input) && enemy.secondsSinceFix() < 8) {
+			} else if (readyToShoot(input) && (Doctrine.PING_WHEN_ALIGNED != 0 || enemy.secondsSinceFix() < 8)) {
 				mode = Mode.STATION;
 				heading = toEnemy + side * Math.toRadians(Doctrine.LINE_UP_OFFSET_DEGREES);
 				speed = Doctrine.STATION_SPEED;
@@ -314,8 +314,10 @@ public final class SonnetSubmarine implements SubmarineController {
 			// They know where we are; take what we can get.
 			wanted = since > 8;
 		} else {
+			// An echo tells them where we are, so take one only when we could act on it.
 			boolean shot = readyToShoot(input) && range < Doctrine.PING_WHEN_RANGE_BELOW
-					&& since > Doctrine.PING_INTERVAL_SECONDS;
+					&& since > Doctrine.PING_INTERVAL_SECONDS
+					&& (Doctrine.PING_WHEN_ALIGNED == 0 || couldShoot(input.self().pose()));
 			boolean vague = enemy.spread() > Doctrine.VAGUE_SPREAD && since > Doctrine.VAGUE_PING_SECONDS;
 			wanted = shot || vague;
 		}
@@ -337,14 +339,10 @@ public final class SonnetSubmarine implements SubmarineController {
 		}
 		Vec3 pos = pose.position();
 		double range = Geo.dist(pos.x(), pos.y(), enemy.x(), enemy.y());
-		if (range < Doctrine.FIRE_MIN_RANGE || range > Doctrine.FIRE_MAX_RANGE) {
+		if (range < Doctrine.FIRE_MIN_RANGE || range > Doctrine.FIRE_MAX_RANGE || !couldShoot(pose)) {
 			return false;
 		}
 		double bearing = Geo.bearing(pos.x(), pos.y(), enemy.x(), enemy.y());
-		if (Math.abs(Geo.delta(pose.heading(), bearing)) > Math.toRadians(Doctrine.FIRE_CONE_DEGREES)
-				|| !safeToRelease(pose) || !waters.clearLine(pos.x(), pos.y(), enemy.x(), enemy.y(), -55)) {
-			return false;
-		}
 		double targetZ = Math.max(enemy.depth(), waters.floor(enemy.x(), enemy.y()) + 25);
 		if (Doctrine.AIM_DEPTH < 0) {
 			targetZ = Doctrine.AIM_DEPTH;
@@ -357,6 +355,14 @@ public final class SonnetSubmarine implements SubmarineController {
 		inWater.add(input.tick());
 		torpedoes.launched(input.tick(), bearing);
 		return true;
+	}
+
+	/** Bow on the target, safe water ahead and no land in the way: an echo now would be a shot. */
+	private boolean couldShoot(Pose pose) {
+		Vec3 pos = pose.position();
+		double bearing = Geo.bearing(pos.x(), pos.y(), enemy.x(), enemy.y());
+		return Math.abs(Geo.delta(pose.heading(), bearing)) <= Math.toRadians(Doctrine.FIRE_CONE_DEGREES)
+				&& safeToRelease(pose) && waters.clearLine(pos.x(), pos.y(), enemy.x(), enemy.y(), -55);
 	}
 
 	/**

@@ -20,7 +20,8 @@ final class Helm {
 	private static final double STEP = 2.0;
 	static final double HORIZON = 56.0;
 	private static final double EDGE_CAUTION = 1_400.0;
-	private static final double EDGE_LAST_RESORT = 300.0;
+	/** Speed we keep up near the edge: a slow hull cannot turn, and the current carries it out. */
+	private static final double EDGE_SPEED = 7.0;
 
 	private final Waters waters;
 	private final double deepest;
@@ -39,7 +40,15 @@ final class Helm {
 	private double ballast = 0.5;
 	private double turnSense = 1;
 
+	/** The trouble ahead on the chosen course is the arena edge, not the sea floor. */
+	private boolean edgeTrouble;
+	/** Backing away from rock is committed to for a while, or it only creeps closer. */
+	private long backingUntil = -1;
+	private long nextBacking;
+	private long stalledSince = -1;
+
 	// Results of the latest path prediction
+	private boolean pathMetEdge;
 	private double pathFloor;
 	private double lastFloor;
 
@@ -92,17 +101,27 @@ final class Helm {
 		}
 
 		double wantedSpeed = speed;
-		boolean astern = false;
-		// Far-off trouble can wait: the next few checks usually find a way round it.
-		if (trouble < (fleeing ? Doctrine.FLEE_ASTERN_SECONDS : 9) && surge > Doctrine.STOP_ABOVE_SPEED) {
-			astern = true;
-		} else if (trouble < 30) {
+		// Aground, or close to it: asked to move and not moving.
+		if (speed > 0 && Math.abs(surge) < 0.6) {
+			stalledSince = stalledSince < 0 ? tick : stalledSince;
+		} else {
+			stalledSince = -1;
+		}
+		boolean stalled = stalledSince >= 0 && tick - stalledSince > 20 * 50;
+		// Far-off trouble can wait: the next few checks usually find a way round it. Backing is no
+		// answer to the arena edge: only turning is.
+		boolean rockAhead = !edgeTrouble && trouble < (fleeing ? Doctrine.FLEE_ASTERN_SECONDS : 9);
+		if (tick >= nextBacking && (stalled || rockAhead && surge > Doctrine.BACK_ABOVE_SPEED)) {
+			backingUntil = tick + (long) (Doctrine.BACK_SECONDS * 50);
+			nextBacking = backingUntil + 45 * 50;
+			stalledSince = -1;
+		}
+		boolean astern = tick < backingUntil;
+		if (!astern && trouble < 30) {
 			wantedSpeed = fleeing ? Math.min(speed, Doctrine.FLEE_CAUTION_SPEED) : Math.clamp(speed, 4.0, 7.0);
 		}
-		// Last resort: still pointing out of the arena with very little room, so take the way off.
-		if (surge > 2.0 && waters.edgeDistance(x, y) < EDGE_LAST_RESORT
-				&& Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), pose.heading())) > Math.toRadians(100)) {
-			astern = true;
+		if (waters.edgeDistance(x, y) < EDGE_CAUTION / 2) {
+			wantedSpeed = Math.max(wantedSpeed, EDGE_SPEED);
 		}
 		double wantedDepth = Math.clamp(Math.max(depth, depthLimit), deepest, MIN_DEPTH);
 
@@ -176,6 +195,7 @@ final class Helm {
 		double bestHeading = requested;
 		double bestTime = -1;
 		double bestFloor = -10_000;
+		boolean bestMetEdge = false;
 		for (double offset : OFFSETS) {
 			double h = Geo.norm(requested + sign * Math.toRadians(offset));
 			double time = fly(x, y, z, actualHeading, planSpeed, h);
@@ -183,6 +203,7 @@ final class Helm {
 				bestTime = time;
 				bestHeading = h;
 				bestFloor = pathFloor;
+				bestMetEdge = pathMetEdge;
 			}
 			if (time >= HORIZON) {
 				break;
@@ -190,6 +211,7 @@ final class Helm {
 		}
 		safeHeading = bestHeading;
 		trouble = bestTime;
+		edgeTrouble = bestMetEdge;
 		lastFloor = waters.floor(x, y);
 		depthLimit = bestFloor + Doctrine.FLOOR_GAP;
 	}
@@ -209,6 +231,7 @@ final class Helm {
 		double startEdge = waters.edgeDistance(x, y);
 		double startFloor = waters.floor(x, y);
 		pathFloor = Math.max(startFloor, footprint(x, y, heading));
+		pathMetEdge = false;
 
 		for (double t = STEP; t <= HORIZON; t += STEP) {
 			double error = Geo.delta(h, target) - r * 14.0;
@@ -220,6 +243,7 @@ final class Helm {
 
 			double edge = waters.edgeDistance(px, py);
 			if (edge < Waters.EDGE_MARGIN && edge < startEdge - 1) {
+				pathMetEdge = true;
 				return t;
 			}
 			double floor = footprint(px, py, h);
