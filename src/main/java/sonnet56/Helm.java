@@ -1,0 +1,225 @@
+package sonnet56;
+
+import se.hirt.searobots.api.Pose;
+import se.hirt.searobots.api.SubmarineOutput;
+
+/**
+ * Turns "go that way, at that depth and speed" into actuator settings, overriding the request
+ * whenever the sea floor or the arena edge says otherwise.
+ * <p>
+ * The hull takes tens of seconds to build up a turn, so a straight ray says little about where
+ * it will actually go. Each candidate heading is therefore flown forward in a small model of the
+ * turn (and of how fast we could climb) before it is accepted.
+ */
+final class Helm {
+
+	/** Rudder and planes produce most lift at about 25 degrees, which is 0.56 of full travel. */
+	private static final double BEST_DEFLECTION = 0.56;
+	private static final double[] OFFSETS = {0, 15, -15, 30, -30, 50, -50, 75, -75, 105, -105, 140, -140, 180};
+	private static final double MIN_DEPTH = -55.0;
+	/** Depth we try to keep between the hull and the floor. */
+	private static final double FLOOR_GAP = 45.0;
+	/** A predicted path closer to the floor than this is rejected. */
+	private static final double HARD_GAP = 24.0;
+	private static final double STEP = 2.0;
+	private static final double HORIZON = 56.0;
+	private static final double EDGE_CAUTION = 1_400.0;
+
+	private final Waters waters;
+	private final double deepest;
+
+	private double lastHeading = Double.NaN;
+	private double yawRate;
+	private double lastZ = Double.NaN;
+	private double climbRate;
+
+	private double safeHeading;
+	private double depthLimit = MIN_DEPTH;
+	/** Seconds until the best available course runs into something. */
+	private double trouble = HORIZON;
+	private long nextCheck;
+	private double checkedRequest = Double.NaN;
+	private double ballast = 0.5;
+	private double turnSense = 1;
+
+	// Results of the latest path prediction
+	private double pathFloor;
+
+	Helm(Waters waters, double deepest) {
+		this.waters = waters;
+		this.deepest = deepest;
+	}
+
+	/** True when we are free to do as asked: nothing is forcing our hand. */
+	boolean unobstructed() {
+		return trouble >= HORIZON;
+	}
+
+	/**
+	 * @param speed
+	 *            requested speed in m/s; zero or less means engine stopped and clutch out
+	 */
+	void drive(long tick, double dt, Pose pose, double surge, double heading, double depth, double speed,
+			SubmarineOutput out) {
+		double x = pose.position().x();
+		double y = pose.position().y();
+		double z = pose.position().z();
+
+		if (!Double.isNaN(lastHeading)) {
+			yawRate += (Geo.delta(lastHeading, pose.heading()) / dt - yawRate) * 0.2;
+			climbRate += ((z - lastZ) / dt - climbRate) * 0.2;
+		}
+		lastHeading = pose.heading();
+		lastZ = z;
+
+		if (tick >= nextCheck || Double.isNaN(checkedRequest) || Math.abs(Geo.delta(checkedRequest, heading)) > 0.2) {
+			check(x, y, z, pose.heading(), surge, heading, speed);
+			checkedRequest = heading;
+			nextCheck = tick + 15;
+		}
+
+		double wantedSpeed = speed;
+		boolean astern = false;
+		if (trouble < 24 && surge > 3.0) {
+			astern = true;
+		} else if (trouble < HORIZON) {
+			wantedSpeed = Math.min(Math.max(speed, 3.0), 4.0);
+		}
+		double wantedDepth = Math.clamp(Math.max(depth, depthLimit), deepest, MIN_DEPTH);
+
+		// Heading
+		double turn = Geo.delta(pose.heading(), safeHeading);
+		// Near dead astern either way round will do, so stick with the one already chosen.
+		if (Math.abs(turn) > Math.toRadians(150) && turn * turnSense < 0) {
+			turn += Math.copySign(Geo.TAU, turnSense);
+		}
+		turnSense = turn;
+		double error = turn - yawRate * 14.0;
+		double rudder = Math.clamp(error / Math.toRadians(18), -1.0, 1.0) * BEST_DEFLECTION;
+		if (surge < 0) {
+			rudder = -rudder;
+		}
+		out.setRudder(rudder);
+
+		// Depth: planes do the work at speed, ballast when slow.
+		double depthError = wantedDepth - z;
+		double pitchTarget = Math.clamp((depthError - climbRate * 18.0) / 110.0, -Math.toRadians(18),
+				Math.toRadians(18));
+		double planes = Math.clamp((pitchTarget - pose.pitch()) / Math.toRadians(9), -1.0, 1.0) * BEST_DEFLECTION;
+		out.setSternPlanes(surge < 0 ? -planes : planes);
+
+		double wantedBallast = 0.5 + Math.clamp(depthError * 0.012 - climbRate * 0.7, -0.5, 0.5);
+		if (Math.abs(depthError) < 8 && Math.abs(climbRate) < 0.15) {
+			wantedBallast = 0.5;
+		}
+		// Moving the ballast is audible, so only move it for a meaningful change.
+		if (Math.abs(wantedBallast - ballast) > 0.08 || wantedBallast == 0.5) {
+			ballast = wantedBallast;
+		}
+		out.setBallast(ballast);
+
+		if (astern) {
+			out.setEngineClutch(true);
+			out.setThrottle(-1.0);
+		} else if (wantedSpeed <= 0) {
+			out.setEngineClutch(false);
+			out.setThrottle(0);
+		} else {
+			out.setEngineClutch(true);
+			double cruise = Math.min(1.0, (wantedSpeed * wantedSpeed) / 225.0);
+			// Boost toward the target speed; the hull is slow to accelerate and to stop.
+			double throttle = Math.clamp(cruise + (wantedSpeed - surge) * 0.15, 0.0, 1.0);
+			out.setThrottle(throttle);
+		}
+	}
+
+	private void check(double x, double y, double z, double actualHeading, double surge, double requested,
+			double speed) {
+		// Leaving the arena forfeits, and a turn takes several hundred metres: turn inward early.
+		double edge = waters.edgeDistance(x, y);
+		if (edge < EDGE_CAUTION) {
+			double home = Geo.bearing(x, y, 0, 0);
+			double limit = Math.toRadians(edge < EDGE_CAUTION / 2 ? 30 : 95);
+			double off = Geo.delta(home, requested);
+			if (Math.abs(off) > limit) {
+				requested = Geo.norm(home + Math.copySign(limit, off));
+			}
+		}
+		double planSpeed = Math.max(3.0, Math.max(surge, Math.min(speed, surge + 2.5)));
+		double turning = Geo.delta(actualHeading, requested);
+		int sign = turning >= 0 ? 1 : -1;
+
+		double bestHeading = requested;
+		double bestTime = -1;
+		double bestFloor = -10_000;
+		for (double offset : OFFSETS) {
+			double h = Geo.norm(requested + sign * Math.toRadians(offset));
+			double time = fly(x, y, z, actualHeading, planSpeed, h);
+			if (time > bestTime) {
+				bestTime = time;
+				bestHeading = h;
+				bestFloor = pathFloor;
+			}
+			if (time >= HORIZON) {
+				break;
+			}
+		}
+		safeHeading = bestHeading;
+		trouble = bestTime;
+		depthLimit = bestFloor + FLOOR_GAP;
+	}
+
+	/**
+	 * Predicts the path if we steer for {@code target} and returns the seconds until it becomes
+	 * unsafe. Leaves the shallowest floor met in the first half minute in {@code pathFloor}.
+	 */
+	private double fly(double x, double y, double z, double heading, double v, double target) {
+		double h = heading;
+		double r = yawRate;
+		double px = x;
+		double py = y;
+		double fullRate = 0.004354 * v * v / (1 + 0.05 * v * v);
+		double response = 1 - Math.exp(-STEP / 30.0);
+		double climb = Math.max(0.6, 0.12 * v);
+		double startEdge = waters.edgeDistance(x, y);
+		double startFloor = waters.floor(x, y);
+		pathFloor = Math.max(startFloor, footprint(x, y, heading));
+
+		for (double t = STEP; t <= HORIZON; t += STEP) {
+			double error = Geo.delta(h, target) - r * 14.0;
+			double steady = Math.clamp(error / Math.toRadians(18), -1.0, 1.0) * fullRate;
+			r += (steady - r) * response;
+			h += r * STEP;
+			px += Math.sin(h) * v * STEP;
+			py += Math.cos(h) * v * STEP;
+
+			double edge = waters.edgeDistance(px, py);
+			if (edge < Waters.EDGE_MARGIN && edge < startEdge - 1) {
+				return t;
+			}
+			double floor = footprint(px, py, h);
+			if (t <= 30 && floor > pathFloor) {
+				pathFloor = floor;
+			}
+			double reachable = Math.max(z, Math.min(MIN_DEPTH, z + Math.max(0, t - 8) * climb));
+			if (floor > reachable - HARD_GAP) {
+				return t;
+			}
+			if (t > 12 && floor > Waters.PASSABLE_FLOOR && floor > startFloor - 5) {
+				return t;
+			}
+		}
+		return HORIZON;
+	}
+
+	/** Shallowest floor under the bow, stern and flanks of a hull at this position. */
+	private double footprint(double x, double y, double heading) {
+		double s = Math.sin(heading);
+		double c = Math.cos(heading);
+		double f = waters.floor(x + s * 45, y + c * 45);
+		f = Math.max(f, waters.floor(x - s * 40, y - c * 40));
+		f = Math.max(f, waters.floor(x + c * 28, y - s * 28));
+		f = Math.max(f, waters.floor(x - c * 28, y + s * 28));
+		return Math.max(f, waters.floor(x, y));
+	}
+}

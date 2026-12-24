@@ -1,0 +1,113 @@
+package sonnet56;
+
+import se.hirt.searobots.api.SonarContact;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Sorts torpedo noises into ours and theirs, and remembers where the hostile ones are coming
+ * from.
+ */
+final class TorpedoWatch {
+
+	/** One torpedo as we hear it. */
+	static final class Heard {
+		double bearing;
+		double range = 2_000;
+		long firstTick;
+		long lastTick;
+		long lastEcho = -100_000;
+		int reports;
+		boolean ours;
+		double closestEcho = 1e9;
+		double previousEcho = 1e9;
+	}
+
+	private static final long FORGET_TICKS = 4 * 50;
+
+	private final List<Heard> heard = new ArrayList<>();
+	private long ourLaunchTick = -100_000;
+	private double ourLaunchBearing;
+	private int ourUnclaimed;
+
+	void launched(long tick, double bearing) {
+		ourLaunchTick = tick;
+		ourLaunchBearing = bearing;
+		ourUnclaimed++;
+	}
+
+	/**
+	 * @param noiseLevel
+	 *            our estimate of the noise floor at our own hydrophones, dB
+	 */
+	void report(long tick, SonarContact c, double noiseLevel, double ownHeading) {
+		Heard best = null;
+		double bestError = Math.toRadians(9);
+		for (Heard h : heard) {
+			double error = Math.abs(Geo.delta(h.bearing, c.bearing()));
+			if (tick - h.lastTick <= FORGET_TICKS && error < bestError) {
+				bestError = error;
+				best = h;
+			}
+		}
+		if (best == null) {
+			best = new Heard();
+			best.firstTick = tick;
+			// Ours appears ahead of us shortly after we launch it.
+			if (ourUnclaimed > 0 && tick - ourLaunchTick < 8 * 50
+					&& (Math.abs(Geo.delta(ownHeading, c.bearing())) < Math.toRadians(50)
+							|| Math.abs(Geo.delta(ourLaunchBearing, c.bearing())) < Math.toRadians(40))) {
+				best.ours = true;
+				ourUnclaimed--;
+			}
+			best.bearing = c.bearing();
+			heard.add(best);
+		}
+		best.bearing = c.bearing();
+		best.lastTick = tick;
+		best.reports++;
+		if (c.isActive()) {
+			best.previousEcho = best.range;
+			best.range = c.range();
+			best.lastEcho = tick;
+			best.closestEcho = Math.min(best.closestEcho, c.range());
+		} else if (tick - best.lastEcho > 6 * 50) {
+			// Very rough: a running torpedo radiates about 123 dB.
+			double estimate = Math.pow(10, (123 - noiseLevel - c.signalExcess()) / 10.0);
+			best.range = Math.clamp(estimate, 150, 6_000);
+		}
+	}
+
+	void expire(long tick) {
+		heard.removeIf(h -> tick - h.lastTick > FORGET_TICKS);
+	}
+
+	/** The most pressing hostile torpedo, or null if there is none. */
+	Heard threat(long tick) {
+		Heard best = null;
+		for (Heard h : heard) {
+			boolean hostile = !h.ours
+					// One of ours that has come back at us is just as dangerous.
+					|| (tick - h.lastEcho < 100 && h.range < 500 && h.range < h.previousEcho - 3
+							&& tick - ourLaunchTick > 20 * 50);
+			if (!hostile || h.reports < 20) {
+				continue;
+			}
+			if (best == null || h.range < best.range) {
+				best = h;
+			}
+		}
+		return best;
+	}
+
+	int hostileCount() {
+		int n = 0;
+		for (Heard h : heard) {
+			if (!h.ours && h.reports >= 20) {
+				n++;
+			}
+		}
+		return n;
+	}
+}
