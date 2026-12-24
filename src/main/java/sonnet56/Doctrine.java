@@ -24,7 +24,7 @@ final class Doctrine {
 	static double FIRE_CONE_DEGREES = 30;
 	static double FIRE_CLEAR_AHEAD = 700;
 	static int TURN_AWAY_TICKS = 30 * 50;
-	static double EVADE_SPEED = 13;
+	static double EVADE_SPEED = 15;
 	static double PING_INTERVAL_SECONDS = 10;
 	static double SEARCH_PING_SECONDS = 45;
 	/** Ping for a better picture when the track is vaguer than this, at this interval. */
@@ -47,6 +47,22 @@ final class Doctrine {
 	static double DRIFT_HIGH = 4.5;
 	static double DRIFT_LOW = 2.0;
 	static double QUIET_CLOSING_RANGE = 4_500;
+
+	/** Value of each metre of open deep water along an escape course. */
+	static double RUNWAY_WEIGHT = 0.12;
+
+	/** While fleeing, back the engine only when a collision is predicted this soon (seconds). */
+	static double FLEE_ASTERN_SECONDS = 0;
+	/** While fleeing, the speed we ease down to when rough ground is predicted. */
+	static double FLEE_CAUTION_SPEED = 7;
+	/** Penalty per second that the turn onto an escape course fails to stay clear. */
+	static double ESCAPE_PATH_WEIGHT = 0;
+
+	/**
+	 * How long we keep running after the last time a hostile torpedo was heard. A weapon that has
+	 * gone quiet on our hydrophones may well still be on its way.
+	 */
+	static double EVADE_HOLD_SECONDS = 90;
 
 	private Doctrine() {
 	}

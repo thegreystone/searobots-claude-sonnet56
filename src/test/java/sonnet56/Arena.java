@@ -108,7 +108,8 @@ public final class Arena {
 
 		long start = System.currentTimeMillis();
 		var results = new ArrayList<Result>();
-		try (var pool = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors() - 4))) {
+		try (var pool = Executors.newFixedThreadPool(Integer.getInteger("threads",
+				Math.max(2, Runtime.getRuntime().availableProcessors() - 4)))) {
 			var futures = new ArrayList<Future<Result>>();
 			String only = System.getProperty("trace");
 			for (int i = 0; i < games; i++) {
@@ -170,6 +171,14 @@ public final class Arena {
 		out.printf(Locale.ROOT, "SCORE %.1f%%  (%.0fs wall, seed %x, %d games x %d min)%n",
 				100 * scoreTotal / opponents.length, (System.currentTimeMillis() - start) / 1000.0, master, games,
 				minutes);
+		if (Boolean.getBoolean("losses")) {
+			for (Result r : results) {
+				if (r.outcome < 0) {
+					out.printf(Locale.ROOT, "LOSS %s:%d at %.0fs (enemy %d, self %d, ground %d)%n", r.opponent, r.game,
+							r.seconds, r.enemyHits, r.selfHits, r.ground);
+				}
+			}
+		}
 		for (Result r : results) {
 			if (!r.forfeit.isEmpty()) {
 				out.println("FORFEIT " + r.opponent + " game " + r.game + ": " + r.forfeit);
@@ -292,6 +301,7 @@ public final class Arena {
 		r.seed = seed;
 
 		boolean trace = (opponent + ":" + game).equals(System.getProperty("trace"));
+		var ground = world.terrain();
 		var listener = new SimulationListener() {
 			final int[] hp = {1000, 1000};
 			final Map<Integer, Double> closest = new HashMap<>();
@@ -392,6 +402,15 @@ public final class Arena {
 					TRACE.printf(Locale.ROOT, "%7.1f HP us %d them %d%n", clock, me.hp(), them.hp());
 					shown[0] = me.hp();
 					shown[1] = them.hp();
+				}
+				if (Boolean.getBoolean("fish") && tick % (50 * 5) == 0) {
+					for (var t : torps) {
+						if (t.ownerId() == ourSlot) {
+							var p = t.pose().position();
+							TRACE.printf(Locale.ROOT, "%7.1f   fish #%d (%.0f,%.0f,%.0f) floor %.0f toThem %.0f%n", clock,
+									t.id(), p.x(), p.y(), p.z(), ground.elevationAt(p.x(), p.y()), p.distanceTo(b));
+						}
+					}
 				}
 				if (tick % (50 * Integer.getInteger("every", 30)) == 0) {
 					var line = new StringBuilder(String.format(Locale.ROOT,

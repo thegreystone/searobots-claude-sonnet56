@@ -110,7 +110,7 @@ public final class SonnetSubmarine implements SubmarineController {
 			if (tick >= evadeUntil) {
 				nextEvadePlan = tick;
 			}
-			evadeUntil = tick + 20 * 50;
+			evadeUntil = tick + (long) (Doctrine.EVADE_HOLD_SECONDS * 50);
 		}
 
 		double range = enemy.hasContact() ? Geo.dist(pos.x(), pos.y(), enemy.x(), enemy.y()) : Double.NaN;
@@ -122,7 +122,7 @@ public final class SonnetSubmarine implements SubmarineController {
 			boolean already = mode == Mode.EVADE;
 			mode = Mode.EVADE;
 			if (tick >= nextEvadePlan) {
-				evadeHeading = chooseEscape(pos, pose.heading(), already);
+				evadeHeading = chooseEscape(pose, input.self().surgeSpeed(), already);
 				nextEvadePlan = tick + 4 * 50;
 			}
 			heading = evadeHeading;
@@ -179,7 +179,7 @@ public final class SonnetSubmarine implements SubmarineController {
 		}
 		boolean fired = fire(input, output, pose);
 
-		helm.drive(tick, dt, pose, input.self().surgeSpeed(), Geo.norm(heading), depth, speed, output);
+		helm.drive(tick, dt, pose, input.self().surgeSpeed(), Geo.norm(heading), depth, speed, mode == Mode.EVADE, output);
 		publish(input, output, pos, range, fired);
 	}
 
@@ -265,24 +265,30 @@ public final class SonnetSubmarine implements SubmarineController {
 	 * Heads away from and across the incoming bearing, preferring deep water and terrain that
 	 * comes between us and the noise.
 	 */
-	private double chooseEscape(Vec3 pos, double course, boolean alreadyEvading) {
+	private double chooseEscape(Pose pose, double surge, boolean alreadyEvading) {
+		Vec3 pos = pose.position();
+		double course = pose.heading();
 		double fromX = pos.x() + Math.sin(threatBearing) * threatRange;
 		double fromY = pos.y() + Math.cos(threatBearing) * threatRange;
 		double best = threatBearing + Math.PI;
 		double bestScore = -1e18;
 		for (int i = 0; i < 24; i++) {
 			double h = i * Geo.TAU / 24;
-			double floor = waters.shallowest(pos.x(), pos.y(), h, 40, 800, 60);
+			double runway = waters.runway(pos.x(), pos.y(), h, 2_500);
 			// Angle between our course and the bearing to the torpedo.
 			double off = Math.abs(Geo.delta(h, threatBearing));
 			double score = -Math.abs(off - Math.toRadians(Doctrine.ESCAPE_ANGLE_DEGREES)) * 100;
-			if (floor >= Waters.PASSABLE_FLOOR) {
-				score -= 1_000 + floor;
+			// A chase covers kilometres, so a course that soon runs out of water is no escape.
+			score += runway * Doctrine.RUNWAY_WEIGHT;
+			if (runway < 700) {
+				score -= 700 - runway;
 			}
 			double ex = pos.x() + Math.sin(h) * 600;
 			double ey = pos.y() + Math.cos(h) * 600;
 			double ez = Math.min(-60, waters.floor(ex, ey) + 40);
 			score += Math.min(300, waters.blockedMetres(fromX, fromY, -150, ex, ey, ez)) * 0.6;
+			// Getting there matters too: the hull sweeps a wide arc before it is on course.
+			score -= (Helm.HORIZON - helm.clearSeconds(pose, surge, h)) * Doctrine.ESCAPE_PATH_WEIGHT;
 			// The hull turns slowly, and changing its mind about which way costs more still.
 			score -= Math.abs(Geo.delta(course, h)) * Doctrine.TURN_COST;
 			if (alreadyEvading && Math.abs(Geo.delta(evadeHeading, h)) < Math.toRadians(20)) {
@@ -379,6 +385,7 @@ public final class SonnetSubmarine implements SubmarineController {
 		if (input.tick() % 25 == 0 || fired) {
 			String status = mode.name();
 			if (mode == Mode.EVADE) {
+				status += " " + helm.debug();
 				status += String.format(Locale.ROOT, " b%.0f h%.0f/%.0f", Math.toDegrees(threatBearing),
 						Math.toDegrees(Geo.norm(evadeHeading)), Math.toDegrees(input.self().pose().heading()));
 			}

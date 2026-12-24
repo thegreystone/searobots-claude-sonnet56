@@ -18,11 +18,11 @@ final class Helm {
 	private static final double[] OFFSETS = {0, 15, -15, 30, -30, 50, -50, 75, -75, 105, -105, 140, -140, 180};
 	private static final double MIN_DEPTH = -55.0;
 	/** Depth we try to keep between the hull and the floor. */
-	private static final double FLOOR_GAP = 45.0;
+	private static final double FLOOR_GAP = 40.0;
 	/** A predicted path closer to the floor than this is rejected. */
-	private static final double HARD_GAP = 24.0;
+	private static final double HARD_GAP = 13.0;
 	private static final double STEP = 2.0;
-	private static final double HORIZON = 56.0;
+	static final double HORIZON = 56.0;
 	private static final double EDGE_CAUTION = 1_400.0;
 
 	private final Waters waters;
@@ -44,10 +44,24 @@ final class Helm {
 
 	// Results of the latest path prediction
 	private double pathFloor;
+	private double lastFloor;
 
 	Helm(Waters waters, double deepest) {
 		this.waters = waters;
 		this.deepest = deepest;
+	}
+
+	String debug() {
+		return String.format(java.util.Locale.ROOT, "tr%.0f dl%.0f f%.0f", trouble, depthLimit, lastFloor);
+	}
+
+	/**
+	 * Seconds for which a turn from here onto {@code target} stays clear of floor and edge, up to
+	 * {@link #HORIZON}.
+	 */
+	double clearSeconds(Pose pose, double surge, double target) {
+		return fly(pose.position().x(), pose.position().y(), pose.position().z(), pose.heading(),
+				Math.max(8.0, surge), target);
 	}
 
 	/** True when we are free to do as asked: nothing is forcing our hand. */
@@ -58,9 +72,11 @@ final class Helm {
 	/**
 	 * @param speed
 	 *            requested speed in m/s; zero or less means engine stopped and clutch out
+	 * @param fleeing
+	 *            something is chasing us, so losing way is dangerous too
 	 */
 	void drive(long tick, double dt, Pose pose, double surge, double heading, double depth, double speed,
-			SubmarineOutput out) {
+			boolean fleeing, SubmarineOutput out) {
 		double x = pose.position().x();
 		double y = pose.position().y();
 		double z = pose.position().z();
@@ -80,10 +96,11 @@ final class Helm {
 
 		double wantedSpeed = speed;
 		boolean astern = false;
-		if (trouble < 24 && surge > 3.0) {
+		// Far-off trouble can wait: the next few checks usually find a way round it.
+		if (trouble < (fleeing ? Doctrine.FLEE_ASTERN_SECONDS : 9) && surge > 5.0) {
 			astern = true;
-		} else if (trouble < HORIZON) {
-			wantedSpeed = Math.min(Math.max(speed, 3.0), 4.0);
+		} else if (trouble < 30) {
+			wantedSpeed = fleeing ? Math.min(speed, Doctrine.FLEE_CAUTION_SPEED) : Math.clamp(speed, 4.0, 7.0);
 		}
 		double wantedDepth = Math.clamp(Math.max(depth, depthLimit), deepest, MIN_DEPTH);
 
@@ -166,6 +183,7 @@ final class Helm {
 		}
 		safeHeading = bestHeading;
 		trouble = bestTime;
+		lastFloor = waters.floor(x, y);
 		depthLimit = bestFloor + FLOOR_GAP;
 	}
 
@@ -180,7 +198,7 @@ final class Helm {
 		double py = y;
 		double fullRate = 0.004354 * v * v / (1 + 0.05 * v * v);
 		double response = 1 - Math.exp(-STEP / 30.0);
-		double climb = Math.max(0.6, 0.12 * v);
+		double climb = Math.max(1.0, 0.15 * v);
 		double startEdge = waters.edgeDistance(x, y);
 		double startFloor = waters.floor(x, y);
 		pathFloor = Math.max(startFloor, footprint(x, y, heading));
@@ -201,7 +219,7 @@ final class Helm {
 			if (t <= 30 && floor > pathFloor) {
 				pathFloor = floor;
 			}
-			double reachable = Math.max(z, Math.min(MIN_DEPTH, z + Math.max(0, t - 8) * climb));
+			double reachable = Math.max(z, Math.min(MIN_DEPTH, z + Math.max(0, t - 2) * climb));
 			if (floor > reachable - HARD_GAP) {
 				return t;
 			}

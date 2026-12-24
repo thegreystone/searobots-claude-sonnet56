@@ -7,7 +7,7 @@ import se.hirt.searobots.api.TerrainMap;
 final class Waters {
 
 	/** Floor above this is too shallow to take a submarine across. */
-	static final double PASSABLE_FLOOR = -75.0;
+	static final double PASSABLE_FLOOR = -68.0;
 	static final double EDGE_MARGIN = 600.0;
 
 	private final TerrainMap terrain;
@@ -54,6 +54,16 @@ final class Waters {
 			}
 		}
 		return worst;
+	}
+
+	/** How far we could run along a heading before the water gets too shallow or the arena ends. */
+	double runway(double x, double y, double heading, double limit) {
+		for (double d = 0; d < limit; d += 200) {
+			if (shallowest(x, y, heading, d + 40, d + 240, 60) >= PASSABLE_FLOOR) {
+				return d;
+			}
+		}
+		return limit;
 	}
 
 	boolean clearLine(double ax, double ay, double bx, double by, double floorLimit) {
