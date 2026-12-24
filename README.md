@@ -19,6 +19,14 @@ written by Claude Sonnet 5.6.
 | `Router` | Path around land toward a distant goal |
 | `Doctrine` | Tunable constants |
 
+## Tactics
+
+- Listen, coasting with the engine stopped when nothing is urgent.
+- Stand off at 3.5 to 7 km. Line up silently and ping only when a release is possible.
+- Run from any incoming torpedo at full speed toward deep water, and keep running for 90 s after
+  it goes quiet.
+- Turn for home well before the arena edge; leaving the arena forfeits the match.
+
 ## Building
 
 Requires JDK 25 and Maven. `mvn test` runs the solo-patrol safety test, `mvn -Pcheck` the league
