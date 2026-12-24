@@ -71,6 +71,7 @@ public final class Arena {
 		int theirFired;
 		int theirHits;
 		int fishGround;
+		int groundReports;
 		double seconds;
 		long cpuMs;
 		String forfeit = "";
@@ -364,10 +365,25 @@ public final class Arena {
 					if (side == ourSlot) {
 						if (blast == ourSlot) {
 							r.selfHits += lost;
+							if (Boolean.getBoolean("self")) {
+								TRACE.printf(Locale.ROOT, "SELF %s:%d t=%.0f lost %d [%s]%n", r.opponent, r.game,
+										tick / 50.0, lost, s.status());
+							}
 						} else if (blast >= 0) {
 							r.enemyHits += lost;
 						} else {
 							r.ground += lost;
+							if (Boolean.getBoolean("ground") && r.groundReports++ < 6) {
+								var at = s.pose().position();
+								var h = s.pose().heading();
+								TRACE.printf(Locale.ROOT,
+										"GROUND %s:%d t=%.0f lost %d z=%.0f floor %.0f bow %.0f stern %.0f v=%.1f pitch %.0f hdg %.0f [%s]%n",
+										r.opponent, r.game, tick / 50.0, lost, at.z(),
+										ground.elevationAt(at.x(), at.y()),
+										ground.elevationAt(at.x() + Math.sin(h) * 35, at.y() + Math.cos(h) * 35),
+										ground.elevationAt(at.x() - Math.sin(h) * 35, at.y() - Math.cos(h) * 35), s.speed(),
+										Math.toDegrees(s.pose().pitch()), Math.toDegrees(h), s.status());
+							}
 						}
 					} else if (blast == ourSlot) {
 						r.dealt += lost;

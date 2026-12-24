@@ -4,8 +4,8 @@ package sonnet56;
 final class Doctrine {
 
 	// Weapons release
-	static double FIRE_MIN_RANGE = 2_200;
-	static double FIRE_MAX_RANGE = 3_600;
+	static double FIRE_MIN_RANGE = 4_200;
+	static double FIRE_MAX_RANGE = 5_800;
 	static int LAUNCH_SPACING_TICKS = 25 * 50;
 	static int RUN_TICKS = 150 * 50;
 	static int MAX_IN_WATER = 2;
@@ -14,7 +14,7 @@ final class Doctrine {
 	// Positioning
 	/** Angle off the enemy bearing while lining up a shot: less to turn if we must run. */
 	static double LINE_UP_OFFSET_DEGREES = 0;
-	static double STATION_RANGE = 2_900;
+	static double STATION_RANGE = 5_000;
 
 	// Speeds, m/s
 	static double SEARCH_SPEED = 4.0;
@@ -22,7 +22,7 @@ final class Doctrine {
 	static double STATION_SPEED = 3.5;
 
 	// Active sonar
-	static double PING_WHEN_RANGE_BELOW = 3_800;
+	static double PING_WHEN_RANGE_BELOW = 6_000;
 	static double FIRE_CONE_DEGREES = 30;
 	static double FIRE_CLEAR_AHEAD = 700;
 	static int TURN_AWAY_TICKS = 30 * 50;
@@ -48,7 +48,7 @@ final class Doctrine {
 	static double DRIFT = 1;
 	static double DRIFT_HIGH = 4.5;
 	static double DRIFT_LOW = 2.0;
-	static double QUIET_CLOSING_RANGE = 4_500;
+	static double QUIET_CLOSING_RANGE = 6_500;
 
 	/** Value of each metre of open deep water along an escape course. */
 	static double RUNWAY_WEIGHT = 0.12;
@@ -65,6 +65,20 @@ final class Doctrine {
 	 * gone quiet on our hydrophones may well still be on its way.
 	 */
 	static double EVADE_HOLD_SECONDS = 90;
+
+	// Terrain clearance
+	/** Depth we try to keep between the hull and the floor. */
+	static double FLOOR_GAP = 55;
+	/** A predicted path closer to the floor than this is rejected. */
+	static double HARD_GAP = 13;
+	/** Climb rate assumed when slow, m/s. */
+	static double SLOW_CLIMB = 1.0;
+	/** How far ahead, in seconds, the floor sets our depth. */
+	static double FLOOR_LOOK_SECONDS = 30;
+	/** Back the engine for imminent trouble only when faster than this. */
+	static double STOP_ABOVE_SPEED = 2;
+	/** Blow ballast when the floor is closer than this under the hull. */
+	static double BLOW_CLEARANCE = 20;
 
 	private Doctrine() {
 	}

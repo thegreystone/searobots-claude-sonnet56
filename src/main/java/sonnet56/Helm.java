@@ -17,10 +17,6 @@ final class Helm {
 	private static final double BEST_DEFLECTION = 0.56;
 	private static final double[] OFFSETS = {0, 15, -15, 30, -30, 50, -50, 75, -75, 105, -105, 140, -140, 180};
 	private static final double MIN_DEPTH = -55.0;
-	/** Depth we try to keep between the hull and the floor. */
-	private static final double FLOOR_GAP = 40.0;
-	/** A predicted path closer to the floor than this is rejected. */
-	private static final double HARD_GAP = 13.0;
 	private static final double STEP = 2.0;
 	static final double HORIZON = 56.0;
 	private static final double EDGE_CAUTION = 1_400.0;
@@ -98,7 +94,7 @@ final class Helm {
 		double wantedSpeed = speed;
 		boolean astern = false;
 		// Far-off trouble can wait: the next few checks usually find a way round it.
-		if (trouble < (fleeing ? Doctrine.FLEE_ASTERN_SECONDS : 9) && surge > 5.0) {
+		if (trouble < (fleeing ? Doctrine.FLEE_ASTERN_SECONDS : 9) && surge > Doctrine.STOP_ABOVE_SPEED) {
 			astern = true;
 		} else if (trouble < 30) {
 			wantedSpeed = fleeing ? Math.min(speed, Doctrine.FLEE_CAUTION_SPEED) : Math.clamp(speed, 4.0, 7.0);
@@ -138,6 +134,10 @@ final class Helm {
 		// Moving the ballast is audible, so only move it for a meaningful change.
 		if (Math.abs(wantedBallast - ballast) > 0.08 || wantedBallast == 0.5) {
 			ballast = wantedBallast;
+		}
+		// Floor right under the hull: blow everything, whatever the noise.
+		if (z - footprint(x, y, pose.heading()) < Doctrine.BLOW_CLEARANCE) {
+			ballast = 1.0;
 		}
 		out.setBallast(ballast);
 
@@ -191,7 +191,7 @@ final class Helm {
 		safeHeading = bestHeading;
 		trouble = bestTime;
 		lastFloor = waters.floor(x, y);
-		depthLimit = bestFloor + FLOOR_GAP;
+		depthLimit = bestFloor + Doctrine.FLOOR_GAP;
 	}
 
 	/**
@@ -205,7 +205,7 @@ final class Helm {
 		double py = y;
 		double fullRate = 0.004354 * v * v / (1 + 0.05 * v * v);
 		double response = 1 - Math.exp(-STEP / 30.0);
-		double climb = Math.max(1.0, 0.15 * v);
+		double climb = Math.max(Doctrine.SLOW_CLIMB, 0.15 * v);
 		double startEdge = waters.edgeDistance(x, y);
 		double startFloor = waters.floor(x, y);
 		pathFloor = Math.max(startFloor, footprint(x, y, heading));
@@ -223,11 +223,11 @@ final class Helm {
 				return t;
 			}
 			double floor = footprint(px, py, h);
-			if (t <= 30 && floor > pathFloor) {
+			if (t <= Doctrine.FLOOR_LOOK_SECONDS && floor > pathFloor) {
 				pathFloor = floor;
 			}
 			double reachable = Math.max(z, Math.min(MIN_DEPTH, z + Math.max(0, t - 2) * climb));
-			if (floor > reachable - HARD_GAP) {
+			if (floor > reachable - Doctrine.HARD_GAP) {
 				return t;
 			}
 			if (t > 12 && floor > Waters.PASSABLE_FLOOR && floor > startFloor - 5) {
