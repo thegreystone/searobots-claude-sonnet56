@@ -12,6 +12,8 @@ final class Doctrine {
 	static double FIX_FRESH_SECONDS = 1.0;
 
 	// Positioning
+	/** Angle off the enemy bearing while lining up a shot: less to turn if we must run. */
+	static double LINE_UP_OFFSET_DEGREES = 0;
 	static double STATION_RANGE = 2_900;
 
 	// Speeds, m/s

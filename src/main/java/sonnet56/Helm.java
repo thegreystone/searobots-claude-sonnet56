@@ -24,6 +24,7 @@ final class Helm {
 	private static final double STEP = 2.0;
 	static final double HORIZON = 56.0;
 	private static final double EDGE_CAUTION = 1_400.0;
+	private static final double EDGE_LAST_RESORT = 300.0;
 
 	private final Waters waters;
 	private final double deepest;
@@ -102,6 +103,11 @@ final class Helm {
 		} else if (trouble < 30) {
 			wantedSpeed = fleeing ? Math.min(speed, Doctrine.FLEE_CAUTION_SPEED) : Math.clamp(speed, 4.0, 7.0);
 		}
+		// Last resort: still pointing out of the arena with very little room, so take the way off.
+		if (surge > 2.0 && waters.edgeDistance(x, y) < EDGE_LAST_RESORT
+				&& Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), pose.heading())) > Math.toRadians(100)) {
+			astern = true;
+		}
 		double wantedDepth = Math.clamp(Math.max(depth, depthLimit), deepest, MIN_DEPTH);
 
 		// Heading
@@ -156,7 +162,8 @@ final class Helm {
 		double edge = waters.edgeDistance(x, y);
 		if (edge < EDGE_CAUTION) {
 			double home = Geo.bearing(x, y, 0, 0);
-			double limit = Math.toRadians(edge < EDGE_CAUTION / 2 ? 30 : 95);
+			// Close in there is no choice left, and one fixed goal keeps the rudder from dithering.
+			double limit = edge < EDGE_CAUTION / 2 ? 0 : Math.toRadians(95);
 			double off = Geo.delta(home, requested);
 			if (Math.abs(off) > limit) {
 				requested = Geo.norm(home + Math.copySign(limit, off));

@@ -16,7 +16,9 @@ final class Router {
 	private int index;
 	private double goalX = Double.NaN;
 	private double goalY;
-	private long plannedAt;
+	private long plannedAt = -MIN_PLAN_TICKS;
+
+	private static final long MIN_PLAN_TICKS = 5 * 50;
 
 	Router(TerrainMap terrain, Waters waters) {
 		this.waters = waters;
@@ -33,8 +35,10 @@ final class Router {
 			goalX = Double.NaN;
 			return direct;
 		}
-		if (Double.isNaN(goalX) || Geo.dist(goalX, goalY, toX, toY) > 600 || tick - plannedAt > 60 * 50
-				|| index >= route.size()) {
+		boolean due = Double.isNaN(goalX) || Geo.dist(goalX, goalY, toX, toY) > 600 || tick - plannedAt > 60 * 50
+				|| index >= route.size();
+		// Searching for a path is not free, and a goal with no path to it stays that way for a while.
+		if (due && tick - plannedAt >= MIN_PLAN_TICKS) {
 			goalX = toX;
 			goalY = toY;
 			plannedAt = tick;

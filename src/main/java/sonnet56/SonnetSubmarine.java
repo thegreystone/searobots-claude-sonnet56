@@ -159,7 +159,7 @@ public final class SonnetSubmarine implements SubmarineController {
 				speed = Doctrine.APPROACH_SPEED;
 			} else if (readyToShoot(input) && enemy.secondsSinceFix() < 8) {
 				mode = Mode.STATION;
-				heading = toEnemy;
+				heading = toEnemy + side * Math.toRadians(Doctrine.LINE_UP_OFFSET_DEGREES);
 				speed = Doctrine.STATION_SPEED;
 			} else {
 				mode = Mode.STATION;
