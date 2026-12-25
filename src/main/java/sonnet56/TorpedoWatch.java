@@ -30,6 +30,8 @@ final class TorpedoWatch {
 	private long ourLaunchTick = -100_000;
 	private double ourLaunchBearing;
 	private int ourUnclaimed;
+	private int hostileSeen;
+	private long lastHostileTick = -100_000;
 
 	void launched(long tick, double bearing) {
 		ourLaunchTick = tick;
@@ -67,6 +69,12 @@ final class TorpedoWatch {
 		best.bearing = c.bearing();
 		best.lastTick = tick;
 		best.reports++;
+		if (!best.ours && best.reports >= 20) {
+			if (best.reports == 20) {
+				hostileSeen++;
+			}
+			lastHostileTick = tick;
+		}
 		if (c.isActive()) {
 			best.previousEcho = best.range;
 			best.range = c.range();
@@ -99,6 +107,14 @@ final class TorpedoWatch {
 			}
 		}
 		return best;
+	}
+
+	/**
+	 * True when they have shot at us and then gone silent for a long time: they are out of weapons,
+	 * or have given up using them.
+	 */
+	boolean spent(long tick, int shots, double quietSeconds) {
+		return hostileSeen >= shots && tick - lastHostileTick > quietSeconds * 50;
 	}
 
 	int hostileCount() {

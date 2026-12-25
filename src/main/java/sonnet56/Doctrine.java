@@ -11,6 +11,12 @@ final class Doctrine {
 	static int MAX_IN_WATER = 2;
 	static double FIX_FRESH_SECONDS = 1.0;
 
+	// Once they have fired this many heard shots and then stayed quiet this long, close right in.
+	static int SPENT_SHOTS = 2;
+	static double SPENT_QUIET_SECONDS = 600;
+	static double SPENT_MIN_RANGE = 1_200;
+	static double SPENT_OPEN_BELOW = 1_000;
+
 	// Positioning
 	/** Angle off the enemy bearing while lining up a shot: less to turn if we must run. */
 	static double LINE_UP_OFFSET_DEGREES = 0;

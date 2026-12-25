@@ -47,6 +47,8 @@ public final class SonnetSubmarine implements SubmarineController {
 	private long nextEvadePlan;
 	private double threatBearing;
 	private double threatRange = 2_000;
+	/** They have stopped shooting, so closing in costs us nothing. */
+	private boolean spent;
 	private int searchLeg;
 	private double side = 1;
 	private long nextSideSwap;
@@ -103,6 +105,7 @@ public final class SonnetSubmarine implements SubmarineController {
 			}
 		}
 
+		spent = torpedoes.spent(tick, Doctrine.SPENT_SHOTS, Doctrine.SPENT_QUIET_SECONDS);
 		TorpedoWatch.Heard threat = torpedoes.threat(tick);
 		if (threat != null) {
 			threatBearing = threat.bearing;
@@ -153,7 +156,7 @@ public final class SonnetSubmarine implements SubmarineController {
 				// Legs across the bearing give the passive range solution something to work with.
 				heading += side * Math.toRadians(vague ? 50 : 30);
 				speed = Doctrine.APPROACH_SPEED;
-			} else if (range < Doctrine.FIRE_MIN_RANGE) {
+			} else if (range < (spent ? Doctrine.SPENT_OPEN_BELOW : Doctrine.FIRE_MIN_RANGE)) {
 				mode = Mode.OPEN;
 				heading = toEnemy + Math.PI + side * Math.toRadians(25);
 				speed = Doctrine.APPROACH_SPEED;
@@ -339,7 +342,8 @@ public final class SonnetSubmarine implements SubmarineController {
 		}
 		Vec3 pos = pose.position();
 		double range = Geo.dist(pos.x(), pos.y(), enemy.x(), enemy.y());
-		if (range < Doctrine.FIRE_MIN_RANGE || range > Doctrine.FIRE_MAX_RANGE || !couldShoot(pose)) {
+		double closest = spent ? Doctrine.SPENT_MIN_RANGE : Doctrine.FIRE_MIN_RANGE;
+		if (range < closest || range > Doctrine.FIRE_MAX_RANGE || !couldShoot(pose)) {
 			return false;
 		}
 		double bearing = Geo.bearing(pos.x(), pos.y(), enemy.x(), enemy.y());

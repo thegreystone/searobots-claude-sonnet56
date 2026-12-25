@@ -23,11 +23,14 @@ written by Claude Sonnet 5.6.
 
 - Listen, coasting with the engine stopped when nothing is urgent.
 - Stand off at 3.5 to 7 km. Line up silently and ping only when a release is possible.
+- Once the other boat has fired and then stayed quiet for ten minutes, assume it is out of weapons
+  and close to as near as 1.2 km to shoot.
 - Run from any incoming torpedo at full speed toward deep water, and keep running for 90 s after
   it goes quiet.
+- When no course ahead is clear of rock, steer for the deepest water.
 - Turn for home well before the arena edge; leaving the arena forfeits the match.
 
 ## Building
 
-Requires JDK 25 and Maven. `mvn test` runs the solo-patrol safety test, `mvn -Pcheck` the league
+Requires JDK 25 and Maven. `mvn test` runs the unit and solo-patrol safety tests, `mvn -Pcheck` the league
 pre-flight and `mvn -Pmatch33 -Dopponent=all` a series against the built-in submarines.
