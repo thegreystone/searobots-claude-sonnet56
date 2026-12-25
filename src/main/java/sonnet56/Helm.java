@@ -226,11 +226,33 @@ final class Helm {
 				break;
 			}
 		}
+		if (bestTime <= Doctrine.CORNERED_SECONDS) {
+			bestHeading = deepestWay(x, y, actualHeading, edge < EDGE_CAUTION);
+		}
 		safeHeading = bestHeading;
 		trouble = bestTime;
 		edgeTrouble = bestMetEdge;
 		lastFloor = waters.floor(x, y);
 		depthLimit = bestFloor + Doctrine.FLOOR_GAP;
+	}
+
+	/** Every course is about to fail, so what is asked no longer matters: make for deep water. */
+	private double deepestWay(double x, double y, double actualHeading, boolean nearEdge) {
+		double best = actualHeading;
+		double bestScore = Double.MAX_VALUE;
+		for (int i = 0; i < 16; i++) {
+			double h = i * Geo.TAU / 16;
+			if (nearEdge && Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), h)) > Math.toRadians(100)) {
+				continue;
+			}
+			double score = waters.shallowest(x, y, h, 40, 260, 30)
+					+ Math.abs(Geo.delta(actualHeading, h)) * Doctrine.CORNERED_TURN_COST;
+			if (score < bestScore) {
+				bestScore = score;
+				best = h;
+			}
+		}
+		return best;
 	}
 
 	/**

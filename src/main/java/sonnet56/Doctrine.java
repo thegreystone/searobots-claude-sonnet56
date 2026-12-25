@@ -79,6 +79,10 @@ final class Doctrine {
 	static double BACK_SECONDS = 30;
 	/** With rock ahead, back away only when moving faster than this; a stalled boat always does. */
 	static double BACK_ABOVE_SPEED = 4;
+	/** With no course clear for longer than this, steer for the deepest water instead. */
+	static double CORNERED_SECONDS = 4;
+	/** Metres of depth that one radian of extra turning is worth then. */
+	static double CORNERED_TURN_COST = 8;
 	/** Blow ballast when the floor is closer than this under the hull. */
 	static double BLOW_CLEARANCE = 20;
 
