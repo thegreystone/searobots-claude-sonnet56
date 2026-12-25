@@ -75,6 +75,11 @@ public final class Arena {
 		double seconds;
 		long cpuMs;
 		String forfeit = "";
+		/** Position error of our published contact estimate, sampled every two seconds. */
+		final ArrayList<Double> trackError = new ArrayList<>();
+		/** The same, as the error in range to the other boat (positive: we think it farther). */
+		final ArrayList<Double> rangeError = new ArrayList<>();
+		int samples;
 	}
 
 	public static void main(String[] args) throws Exception {
@@ -172,6 +177,21 @@ public final class Arena {
 		out.printf(Locale.ROOT, "SCORE %.1f%%  (%.0fs wall, seed %x, %d games x %d min)%n",
 				100 * scoreTotal / opponents.length, (System.currentTimeMillis() - start) / 1000.0, master, games,
 				minutes);
+		if (Boolean.getBoolean("track")) {
+			for (String o : opponents) {
+				var errors = results.stream().filter(r -> r.opponent.equals(o)).flatMap(r -> r.trackError.stream())
+						.mapToDouble(Double::doubleValue).sorted().toArray();
+				var ranges = results.stream().filter(r -> r.opponent.equals(o)).flatMap(r -> r.rangeError.stream())
+						.mapToDouble(Double::doubleValue).sorted().toArray();
+				int samples = results.stream().filter(r -> r.opponent.equals(o)).mapToInt(r -> r.samples).sum();
+				if (errors.length > 0) {
+					out.printf(Locale.ROOT, "TRACK %-7s held %3.0f%% | error m: median %5.0f  p75 %5.0f  p90 %5.0f | range error: p25 %5.0f  median %5.0f  p75 %5.0f%n",
+							o, 100.0 * errors.length / samples, errors[errors.length / 2], errors[errors.length * 3 / 4],
+							errors[errors.length * 9 / 10], ranges[ranges.length / 4], ranges[ranges.length / 2],
+							ranges[ranges.length * 3 / 4]);
+				}
+			}
+		}
 		if (Boolean.getBoolean("losses")) {
 			for (Result r : results) {
 				if (r.outcome < 0) {
@@ -309,6 +329,10 @@ public final class Arena {
 			final Map<Integer, Long> born = new HashMap<>();
 			final Map<Integer, Boolean> counted = new HashMap<>();
 			final Map<Integer, Double> theirClosest = new HashMap<>();
+			/** Our situation when each hostile weapon appeared. */
+			final Map<Integer, String> atLaunch = new HashMap<>();
+			final Map<Integer, Long> launched = new HashMap<>();
+			final Map<Integer, Long> reacted = new HashMap<>();
 
 			@Override
 			public void onTick(long tick, List<SubmarineSnapshot> subs, List<TorpedoSnapshot> torps) {
@@ -318,6 +342,17 @@ public final class Arena {
 				if (trace) {
 					print(tick, mine, other, torps);
 				}
+				if (tick % 100 == 0) {
+					r.samples++;
+					var estimates = mine.contactEstimates();
+					if (!estimates.isEmpty()) {
+						var e = estimates.getFirst();
+						var a = mine.pose().position();
+						var b = other.pose().position();
+						r.trackError.add(Math.hypot(e.x() - b.x(), e.y() - b.y()));
+						r.rangeError.add(Math.hypot(e.x() - a.x(), e.y() - a.y()) - Math.hypot(b.x() - a.x(), b.y() - a.y()));
+					}
+				}
 				for (var t : torps) {
 					if (t.ownerId() != ourSlot) {
 						var at = t.pose().position();
@@ -325,9 +360,27 @@ public final class Arena {
 						double miss = HullGeometry.distanceToHull(at.x(), at.y(), at.z(), self.position().x(),
 								self.position().y(), self.position().z(), self.heading(), self.pitch());
 						theirClosest.merge(t.id(), miss, Math::min);
-						if ((t.detonated() || !t.alive()) && counted.putIfAbsent(t.id(), true) == null
-								&& theirClosest.get(t.id()) < 35) {
-							r.theirHits++;
+						if (!atLaunch.containsKey(t.id())) {
+							var b = other.pose().position();
+							var a = self.position();
+							double off = Math.toDegrees(Math.abs(Geo.delta(self.heading(), Geo.bearing(a.x(), a.y(), b.x(), b.y()))));
+							atLaunch.put(t.id(), String.format(Locale.ROOT, "%.0f %.0f %.1f %.0f %.0f %.0f %s", tick / 50.0,
+									Math.hypot(b.x() - a.x(), b.y() - a.y()), mine.speed(), off, a.z(), ground.elevationAt(a.x(), a.y()),
+									mine.contactEstimates().isEmpty() ? "blind" : "tracking"));
+							launched.put(t.id(), tick);
+						}
+						if (!reacted.containsKey(t.id()) && mine.status().startsWith("EVADE")) {
+							reacted.put(t.id(), tick - launched.get(t.id()));
+						}
+						if ((t.detonated() || !t.alive()) && counted.putIfAbsent(t.id(), true) == null) {
+							boolean hit = theirClosest.get(t.id()) < 35;
+							if (hit) {
+								r.theirHits++;
+							}
+							if (Boolean.getBoolean("salvo")) {
+								TRACE.printf(Locale.ROOT, "SALVO %s %s %d %.0f %.0f%n", r.opponent, atLaunch.get(t.id()), hit ? 1 : 0,
+										theirClosest.get(t.id()), reacted.containsKey(t.id()) ? reacted.get(t.id()) / 50.0 : -1);
+							}
 						}
 						continue;
 					}
@@ -430,8 +483,9 @@ public final class Arena {
 				}
 				if (tick % (50 * Integer.getInteger("every", 30)) == 0) {
 					var line = new StringBuilder(String.format(Locale.ROOT,
-							"%7.1f us (%.0f,%.0f,%.0f) v%.1f [%s] them (%.0f,%.0f,%.0f) v%.1f [%s] range %.0f", clock,
-							a.x(), a.y(), a.z(), me.speed(), me.status(), b.x(), b.y(), b.z(), them.speed(),
+							"%7.1f us (%.0f,%.0f,%.0f) v%.1f floor %.0f hdg %.0f [%s] them (%.0f,%.0f,%.0f) v%.1f [%s] range %.0f", clock,
+							a.x(), a.y(), a.z(), me.speed(), ground.elevationAt(a.x(), a.y()),
+								Math.toDegrees(me.pose().heading()), me.status(), b.x(), b.y(), b.z(), them.speed(),
 							them.status(), a.distanceTo(b)));
 					for (var t : torps) {
 						var p = t.pose().position();
