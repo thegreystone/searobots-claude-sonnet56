@@ -52,7 +52,6 @@ public final class SonnetSubmarine implements SubmarineController {
 	private int searchLeg;
 	private double side = 1;
 	private long nextSideSwap;
-	private boolean coasting;
 
 	@Override
 	public String name() {
@@ -87,7 +86,6 @@ public final class SonnetSubmarine implements SubmarineController {
 		searchLeg = 0;
 		side = 1;
 		nextSideSwap = 0;
-		coasting = false;
 	}
 
 	@Override
@@ -172,37 +170,11 @@ public final class SonnetSubmarine implements SubmarineController {
 			}
 		}
 
-		if (quietAllowed(range, pose) && drifting(Math.abs(input.self().surgeSpeed()))) {
-			speed = 0;
-		}
-
 		usePing(input, output, range);
-		if (speed > 0 && quietAllowed(range, pose) && Doctrine.DRIFT != 0) {
-			speed = Math.max(speed, Doctrine.DRIFT_HIGH + 0.8);
-		}
 		boolean fired = fire(input, output, pose);
 
 		helm.drive(tick, dt, pose, input.self().surgeSpeed(), Geo.norm(heading), depth, speed, mode == Mode.EVADE, output);
 		publish(input, output, pos, range, fired);
-	}
-
-	/** Nothing is urgent, so we may stop the engine and coast. */
-	private boolean quietAllowed(double range, Pose pose) {
-		if (Doctrine.DRIFT == 0 || mode == Mode.EVADE || !helm.unobstructed()) {
-			return false;
-		}
-		return mode == Mode.SEARCH || mode == Mode.STATION
-				|| (mode == Mode.CLOSE && range < Doctrine.QUIET_CLOSING_RANGE);
-	}
-
-	/** Sprint and drift: power up to the high speed, then coast down to the low one. */
-	private boolean drifting(double surge) {
-		if (coasting && surge < Doctrine.DRIFT_LOW) {
-			coasting = false;
-		} else if (!coasting && surge > Doctrine.DRIFT_HIGH) {
-			coasting = true;
-		}
-		return coasting;
 	}
 
 	private void listen(SubmarineInput input, Pose pose) {

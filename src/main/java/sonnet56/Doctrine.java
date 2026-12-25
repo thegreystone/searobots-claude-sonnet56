@@ -50,12 +50,6 @@ final class Doctrine {
 	static double DEEPEST_RELEASE = -400;
 	static double RELEASE_KEEL_ROOM = 35;
 
-	// Sprint and drift (1 = on)
-	static double DRIFT = 1;
-	static double DRIFT_HIGH = 4.5;
-	static double DRIFT_LOW = 2.0;
-	static double QUIET_CLOSING_RANGE = 6_500;
-
 	/** Value of each metre of open deep water along an escape course. */
 	static double RUNWAY_WEIGHT = 0.12;
 

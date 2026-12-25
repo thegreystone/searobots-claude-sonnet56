@@ -71,14 +71,9 @@ final class Helm {
 				Math.max(8.0, surge), target);
 	}
 
-	/** True when we are free to do as asked: nothing is forcing our hand. */
-	boolean unobstructed() {
-		return trouble >= HORIZON;
-	}
-
 	/**
 	 * @param speed
-	 *            requested speed in m/s; zero or less means engine stopped and clutch out
+	 *            requested speed in m/s
 	 * @param fleeing
 	 *            something is chasing us, so losing way is dangerous too
 	 */
