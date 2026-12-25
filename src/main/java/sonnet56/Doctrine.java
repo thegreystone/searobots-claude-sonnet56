@@ -17,6 +17,20 @@ final class Doctrine {
 	static double SPENT_MIN_RANGE = 1_200;
 	static double SPENT_OPEN_BELOW = 1_000;
 
+	// Cruising depth: this far below the main thermal layer, within these limits
+	static double CRUISE_BELOW_LAYER = 40;
+	static double CRUISE_DEEPEST = -320;
+	static double CRUISE_SHALLOWEST = -150;
+	/** Search waypoints sit at this fraction of the arena's size from the centre. */
+	static double SEARCH_RADIUS = 0.35;
+
+	// One of ours gone astray: 0 = ignore, 1 = run from it, 2 = go quiet and step aside
+	static int STRAY_RESPONSE = 0;
+	static double STRAY_AGE_SECONDS = 30;
+	static double STRAY_ANGLE_DEGREES = 70;
+	static double STRAY_RANGE = 1_500;
+	static double STRAY_QUIET_SPEED = 3;
+
 	// Positioning
 	/** Angle off the enemy bearing while lining up a shot: less to turn if we must run. */
 	static double LINE_UP_OFFSET_DEGREES = 0;

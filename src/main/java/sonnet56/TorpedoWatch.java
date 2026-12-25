@@ -20,6 +20,8 @@ final class TorpedoWatch {
 		long lastEcho = -100_000;
 		int reports;
 		boolean ours;
+		double launchBearing = Double.NaN;
+		long launchTick;
 		double closestEcho = 1e9;
 		double previousEcho = 1e9;
 	}
@@ -61,6 +63,8 @@ final class TorpedoWatch {
 					&& (Math.abs(Geo.delta(ownHeading, c.bearing())) < Math.toRadians(50)
 							|| Math.abs(Geo.delta(ourLaunchBearing, c.bearing())) < Math.toRadians(40))) {
 				best.ours = true;
+				best.launchBearing = ourLaunchBearing;
+				best.launchTick = ourLaunchTick;
 				ourUnclaimed--;
 			}
 			best.bearing = c.bearing();
@@ -115,6 +119,21 @@ final class TorpedoWatch {
 	 */
 	boolean spent(long tick, int shots, double quietSeconds) {
 		return hostileSeen >= shots && tick - lastHostileTick > quietSeconds * 50;
+	}
+
+	/**
+	 * One of ours that is no longer going where we sent it and is close by, or null. A weapon that
+	 * loses its target may well find us instead.
+	 */
+	Heard straying(long tick) {
+		for (Heard h : heard) {
+			if (h.ours && h.reports >= 20 && tick - h.launchTick > Doctrine.STRAY_AGE_SECONDS * 50
+					&& h.range < Doctrine.STRAY_RANGE && Math.abs(
+							Geo.delta(h.bearing, h.launchBearing)) > Math.toRadians(Doctrine.STRAY_ANGLE_DEGREES)) {
+				return h;
+			}
+		}
+		return null;
 	}
 
 	int hostileCount() {
