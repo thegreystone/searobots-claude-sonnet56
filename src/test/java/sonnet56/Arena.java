@@ -29,12 +29,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
@@ -207,13 +207,22 @@ public final class Arena {
 		}
 	}
 
-	private static final Map<Long, CompletableFuture<GeneratedWorld>> WORLDS = new ConcurrentHashMap<>();
+	/** Recently used maps only: each is tens of megabytes, and games are submitted map by map. */
+	private static final Map<Long, CompletableFuture<GeneratedWorld>> WORLDS = new LinkedHashMap<>(16, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<Long, CompletableFuture<GeneratedWorld>> eldest) {
+			return size() > 8;
+		}
+	};
 
 	/** Generating a map costs far more than loading one, so keep them under target/. */
 	private static GeneratedWorld world(MatchConfig config) {
 		long seed = config.worldSeed();
 		var mine = new CompletableFuture<GeneratedWorld>();
-		var other = WORLDS.putIfAbsent(seed, mine);
+		CompletableFuture<GeneratedWorld> other;
+		synchronized (WORLDS) {
+			other = WORLDS.putIfAbsent(seed, mine);
+		}
 		if (other != null) {
 			var w = other.join();
 			return new GeneratedWorld(config, w.terrain(), w.thermalLayers(), w.currentField(), w.spawnPoints());
@@ -333,6 +342,9 @@ public final class Arena {
 			final Map<Integer, String> atLaunch = new HashMap<>();
 			final Map<Integer, Long> launched = new HashMap<>();
 			final Map<Integer, Long> reacted = new HashMap<>();
+			/** Our situation at each launch, and how close each of ours later came back to us. */
+			final Map<Integer, String> ourLaunch = new HashMap<>();
+			final Map<Integer, Double> ourReturn = new HashMap<>();
 
 			@Override
 			public void onTick(long tick, List<SubmarineSnapshot> subs, List<TorpedoSnapshot> torps) {
@@ -385,6 +397,36 @@ public final class Arena {
 						continue;
 					}
 					born.putIfAbsent(t.id(), tick);
+					if (Boolean.getBoolean("ours")) {
+						var us = mine.pose().position();
+						var them = other.pose().position();
+						var w = t.pose().position();
+						if (!ourLaunch.containsKey(t.id())) {
+							double range = Math.hypot(them.x() - us.x(), them.y() - us.y());
+							double shallow = -10_000;
+							for (double s = 60; s < range; s += 60) {
+								shallow = Math.max(shallow, ground.elevationAt(us.x() + (them.x() - us.x()) * s / range,
+										us.y() + (them.y() - us.y()) * s / range));
+							}
+							double off = Math.toDegrees(Math.abs(Geo.delta(mine.pose().heading(),
+									Geo.bearing(us.x(), us.y(), them.x(), them.y()))));
+							ourLaunch.put(t.id(), String.format(Locale.ROOT, "%.0f %.1f %.0f %.0f %.0f %.0f %.1f %.0f", range,
+									mine.speed(), off, us.z(), ground.elevationAt(us.x(), us.y()), shallow, other.speed(), them.z()));
+						}
+						double back = HullGeometry.distanceToHull(w.x(), w.y(), w.z(), us.x(), us.y(), us.z(),
+								mine.pose().heading(), mine.pose().pitch());
+						if (tick - born.get(t.id()) > 20 * 50) {
+							ourReturn.merge(t.id(), back, Math::min);
+						}
+						if ((t.detonated() || !t.alive()) && !counted.containsKey(t.id())) {
+							TRACE.printf(Locale.ROOT, "OURS %s %s %d %d %.0f %.0f%n", r.opponent, ourLaunch.get(t.id()),
+									Math.min(closest.getOrDefault(t.id(), 1e9), HullGeometry.distanceToHull(w.x(), w.y(), w.z(),
+											other.pose().position().x(), other.pose().position().y(),
+											other.pose().position().z(), other.pose().heading(), other.pose().pitch())) < 35 ? 1
+													: 0,
+									back < 35 ? 1 : 0, ourReturn.getOrDefault(t.id(), 1e9), (tick - born.get(t.id())) / 50.0);
+						}
+					}
 					var p = t.pose().position();
 					var q = other.pose();
 					double d = HullGeometry.distanceToHull(p.x(), p.y(), p.z(), q.position().x(), q.position().y(),
