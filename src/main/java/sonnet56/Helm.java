@@ -45,6 +45,8 @@ final class Helm {
 	private boolean edgeTrouble;
 	/** Backing away from rock is committed to for a while, or it only creeps closer. */
 	private long backingUntil = -1;
+	/** In the powered part of a pulse-and-glide cycle. */
+	private boolean pulsing = true;
 	private long nextBacking;
 	private long stalledSince = -1;
 
@@ -76,9 +78,11 @@ final class Helm {
 	 *            requested speed in m/s
 	 * @param fleeing
 	 *            something is chasing us, so losing way is dangerous too
+	 * @param silent
+	 *            coast with the clutch out, whatever speed is asked for
 	 */
 	void drive(long tick, double dt, Pose pose, double surge, double heading, double depth, double speed,
-			boolean fleeing, SubmarineOutput out) {
+			boolean fleeing, boolean silent, SubmarineOutput out) {
 		double x = pose.position().x();
 		double y = pose.position().y();
 		double z = pose.position().z();
@@ -159,7 +163,7 @@ final class Helm {
 		if (astern) {
 			out.setEngineClutch(true);
 			out.setThrottle(-1.0);
-		} else if (wantedSpeed <= 0) {
+		} else if (wantedSpeed <= 0 || silent || glide(surge, wantedSpeed, fleeing)) {
 			out.setEngineClutch(false);
 			out.setThrottle(0);
 		} else {
@@ -169,6 +173,20 @@ final class Helm {
 			double throttle = Math.clamp(cruise + (wantedSpeed - surge) * 0.15, 0.0, 1.0);
 			out.setThrottle(throttle);
 		}
+	}
+
+	/** Whether this is the silent part of the cycle: clutch out, way carrying us on. */
+	private boolean glide(double surge, double wanted, boolean fleeing) {
+		if (Doctrine.GLIDE == 0 || fleeing || trouble < 30) {
+			pulsing = true;
+			return false;
+		}
+		if (surge < wanted - Doctrine.GLIDE_BELOW) {
+			pulsing = true;
+		} else if (surge > wanted + Doctrine.GLIDE_ABOVE) {
+			pulsing = false;
+		}
+		return !pulsing;
 	}
 
 	private void check(double x, double y, double z, double actualHeading, double surge, double requested,

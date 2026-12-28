@@ -58,8 +58,13 @@ final class Waters {
 
 	/** How far we could run along a heading before the water gets too shallow or the arena ends. */
 	double runway(double x, double y, double heading, double limit) {
+		return runway(x, y, heading, limit, PASSABLE_FLOOR);
+	}
+
+	/** The same, counting water shallower than {@code floorLimit} as the end of the run. */
+	double runway(double x, double y, double heading, double limit, double floorLimit) {
 		for (double d = 0; d < limit; d += 200) {
-			if (shallowest(x, y, heading, d + 40, d + 240, 60) >= PASSABLE_FLOOR) {
+			if (shallowest(x, y, heading, d + 40, d + 240, 60) >= floorLimit) {
 				return d;
 			}
 		}

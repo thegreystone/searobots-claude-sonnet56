@@ -49,6 +49,11 @@ public final class SonnetSubmarine implements SubmarineController {
 	private boolean ownThreat;
 	private double threatBearing;
 	private double threatRange = 2_000;
+	private long threatPinged = -100_000;
+	/** When the other boat was last heard pinging: it knows where we are then. */
+	private long pingedByThem = -100_000;
+	/** When the present run from a weapon began. */
+	private long evadeSince;
 	/** They have stopped shooting, so closing in costs us nothing. */
 	private boolean spent;
 	private int searchLeg;
@@ -85,6 +90,8 @@ public final class SonnetSubmarine implements SubmarineController {
 		lastLaunch = -100_000;
 		lastPing = -100_000;
 		evadeUntil = -1;
+		threatPinged = -100_000;
+		pingedByThem = -100_000;
 		searchLeg = 0;
 		side = 1;
 		nextSideSwap = 0;
@@ -112,7 +119,9 @@ public final class SonnetSubmarine implements SubmarineController {
 			threatRange = threat.range;
 			if (tick >= evadeUntil) {
 				nextEvadePlan = tick;
+				evadeSince = tick;
 			}
+			threatPinged = Math.max(threatPinged, threat.lastPinged);
 			evadeUntil = tick + (long) (Doctrine.EVADE_HOLD_SECONDS * 50);
 			ownThreat = false;
 		}
@@ -141,7 +150,7 @@ public final class SonnetSubmarine implements SubmarineController {
 			}
 			heading = evadeHeading;
 			speed = Doctrine.EVADE_SPEED;
-			depth = -300;
+			depth = Doctrine.EVADE_DEPTH;
 		} else if (stray != null && Doctrine.STRAY_RESPONSE == 2) {
 			mode = Mode.AVOID;
 			double across = Math.PI / 2;
@@ -166,14 +175,25 @@ public final class SonnetSubmarine implements SubmarineController {
 				nextSideSwap = tick + (enemy.spread() > 500 ? 90 : 60) * 50;
 			}
 			double toEnemy = Geo.bearing(pos.x(), pos.y(), enemy.x(), enemy.y());
+			if (Doctrine.HOME_SIDE_RADIUS > 0 && Math.hypot(pos.x(), pos.y()) > Doctrine.HOME_SIDE_RADIUS) {
+				// Out near the rim there is nowhere to run to: of the two sides, take the inward one.
+				side = Geo.delta(toEnemy, Geo.bearing(pos.x(), pos.y(), 0, 0)) >= 0 ? 1 : -1;
+			}
 			boolean vague = enemy.spread() > 900;
-			if (range > Doctrine.FIRE_MAX_RANGE - 300 || vague) {
+			// A ping at close quarters, ours or theirs, is usually followed by a launch: be going already.
+			boolean wary = range < Doctrine.WARY_RANGE
+					&& tick - Math.max(pingedByThem, lastPing) < Doctrine.WARY_SECONDS * 50;
+			if (wary) {
+				mode = Mode.OPEN;
+				heading = toEnemy + Math.PI + side * Math.toRadians(30);
+				speed = Doctrine.WARY_SPEED;
+			} else if (range > Doctrine.CLOSE_ABOVE || vague && range > Doctrine.VAGUE_CLOSE_ABOVE) {
 				mode = Mode.CLOSE;
 				heading = router.headingTo(tick, pos.x(), pos.y(), enemy.x(), enemy.y());
 				// Legs across the bearing give the passive range solution something to work with.
 				heading += side * Math.toRadians(vague ? 50 : 30);
 				speed = Doctrine.APPROACH_SPEED;
-			} else if (range < (spent ? Doctrine.SPENT_OPEN_BELOW : Doctrine.FIRE_MIN_RANGE)) {
+			} else if (range < (spent ? Doctrine.SPENT_OPEN_BELOW : Doctrine.OPEN_BELOW)) {
 				mode = Mode.OPEN;
 				heading = toEnemy + Math.PI + side * Math.toRadians(25);
 				speed = Doctrine.APPROACH_SPEED;
@@ -183,16 +203,29 @@ public final class SonnetSubmarine implements SubmarineController {
 				speed = Doctrine.STATION_SPEED;
 			} else {
 				mode = Mode.STATION;
-				double offset = range > Doctrine.STATION_RANGE ? 70 : 105;
+				double offset = range > Doctrine.STATION_RANGE ? Doctrine.STATION_OUTER_DEGREES
+						: Doctrine.STATION_INNER_DEGREES;
 				heading = toEnemy + side * Math.toRadians(offset);
 				speed = Doctrine.STATION_SPEED;
 			}
 		}
 
+		if (mode != Mode.EVADE && Doctrine.HOME_RADIUS > 0) {
+			heading = leanHome(pos, Geo.norm(heading));
+		}
+		if (mode != Mode.EVADE && Doctrine.CRUISE_FLOOR < 0) {
+			heading = clearOfShoals(pose, Geo.norm(heading));
+		}
+
 		usePing(input, output, range);
 		boolean fired = fire(input, output, pose);
 
-		helm.drive(tick, dt, pose, input.self().surgeSpeed(), Geo.norm(heading), depth, speed, mode == Mode.EVADE, output);
+		// Against a weapon that only listens, a boat coasting with its clutch out is hard to find.
+		boolean silent = mode == Mode.EVADE && Doctrine.EVADE_SILENT != 0
+				&& tick - evadeSince >= Doctrine.EVADE_SPRINT_SECONDS * 50
+				&& tick - threatPinged > Doctrine.PINGED_SECONDS * 50;
+		helm.drive(tick, dt, pose, input.self().surgeSpeed(), Geo.norm(heading), depth, speed, mode == Mode.EVADE,
+				silent, output);
 		publish(input, output, pos, range, fired);
 	}
 
@@ -216,10 +249,17 @@ public final class SonnetSubmarine implements SubmarineController {
 		}
 		SonarContact other = null;
 		for (SonarContact c : input.sonarContacts()) {
-			if (c.classification() == SonarContact.Classification.TORPEDO) {
+			if (c.classification() == SonarContact.Classification.TORPEDO || Doctrine.UNKNOWN_IS_TORPEDO != 0
+					&& c.classification() == SonarContact.Classification.UNKNOWN
+					&& torpedoes.tracks(tick, c.bearing())) {
 				torpedoes.report(tick, c, noise, pose.heading());
-			} else if (other == null || c.signalExcess() > other.signalExcess()) {
-				other = c;
+			} else {
+				if (c.signalExcess() > 80) {
+					pingedByThem = tick;
+				}
+				if (other == null || c.signalExcess() > other.signalExcess()) {
+					other = c;
+				}
 			}
 		}
 		torpedoes.expire(tick);
@@ -228,6 +268,45 @@ public final class SonnetSubmarine implements SubmarineController {
 		} else if (other != null) {
 			enemy.passive(pos.x(), pos.y(), other);
 		}
+	}
+
+	/**
+	 * Out near the rim there is nowhere to run to, so bend the course back: not at all inside the
+	 * home radius, and straight for the middle a kilometre and a half beyond it.
+	 */
+	private double leanHome(Vec3 pos, double wanted) {
+		double out = Math.hypot(pos.x(), pos.y()) - Doctrine.HOME_RADIUS;
+		if (out <= 0) {
+			return wanted;
+		}
+		double home = Geo.bearing(pos.x(), pos.y(), 0, 0);
+		double limit = Math.PI / 2 * Math.max(0, 1.3 - out / 1_200);
+		double off = Geo.delta(home, wanted);
+		return Math.abs(off) <= limit ? wanted : Geo.norm(home + Math.copySign(limit, off));
+	}
+
+	/**
+	 * The wanted course if it has deep water ahead, else the course nearest to it that does. Shallows
+	 * are where the hull gets torn up, and a tactical course is never worth that.
+	 */
+	private double clearOfShoals(Pose pose, double wanted) {
+		Vec3 pos = pose.position();
+		if (waters.runway(pos.x(), pos.y(), wanted, Doctrine.CRUISE_RUNWAY,
+				Doctrine.CRUISE_FLOOR) >= Doctrine.CRUISE_RUNWAY) {
+			return wanted;
+		}
+		double best = wanted;
+		double bestScore = -1e18;
+		for (int i = 0; i < 24; i++) {
+			double h = i * Geo.TAU / 24;
+			double score = waters.runway(pos.x(), pos.y(), h, Doctrine.CRUISE_RUNWAY, Doctrine.CRUISE_FLOOR)
+					- Math.abs(Geo.delta(wanted, h)) * 200 - Math.abs(Geo.delta(pose.heading(), h)) * 100;
+			if (score > bestScore) {
+				bestScore = score;
+				best = h;
+			}
+		}
+		return best;
 	}
 
 	/** Under the main thermal layer when the water allows it; the helm handles the floor. */
@@ -269,21 +348,29 @@ public final class SonnetSubmarine implements SubmarineController {
 		double bestScore = -1e18;
 		for (int i = 0; i < 24; i++) {
 			double h = i * Geo.TAU / 24;
-			double runway = waters.runway(pos.x(), pos.y(), h, 2_500);
+			double runway = waters.runway(pos.x(), pos.y(), h, 2_500, Doctrine.ESCAPE_FLOOR);
 			// Angle between our course and the bearing to the torpedo.
 			double off = Math.abs(Geo.delta(h, threatBearing));
-			double score = -Math.abs(off - Math.toRadians(Doctrine.ESCAPE_ANGLE_DEGREES)) * 100;
+			double score = -Math.abs(off - Math.toRadians(Doctrine.ESCAPE_ANGLE_DEGREES)) * Doctrine.ESCAPE_ANGLE_WEIGHT;
 			// A chase covers kilometres, so a course that soon runs out of water is no escape.
 			score += runway * Doctrine.RUNWAY_WEIGHT;
 			if (runway < 700) {
 				score -= 700 - runway;
 			}
-			double ex = pos.x() + Math.sin(h) * 600;
-			double ey = pos.y() + Math.cos(h) * 600;
-			double ez = Math.min(-60, waters.floor(ex, ey) + 40);
-			score += Math.min(300, waters.blockedMetres(fromX, fromY, -150, ex, ey, ez)) * 0.6;
+			// Rock between the weapon and where this course takes us deafens its sonar.
+			double hidden = 0;
+			for (int k = 1; k <= Doctrine.ESCAPE_TERRAIN_STEPS; k++) {
+				double ex = pos.x() + Math.sin(h) * 600 * k;
+				double ey = pos.y() + Math.cos(h) * 600 * k;
+				double ez = Math.min(-60, waters.floor(ex, ey) + 40);
+				hidden += Math.min(300, waters.blockedMetres(fromX, fromY, -150, ex, ey, ez));
+			}
+			score += hidden / Math.max(1, Doctrine.ESCAPE_TERRAIN_STEPS) * Doctrine.ESCAPE_TERRAIN_WEIGHT;
 			// Getting there matters too: the hull sweeps a wide arc before it is on course.
 			score -= (Helm.HORIZON - helm.clearSeconds(pose, surge, h)) * Doctrine.ESCAPE_PATH_WEIGHT;
+			// A course that ends out near the rim leaves the next turn nowhere to go.
+			double outAt = Math.hypot(pos.x() + Math.sin(h) * 2_500, pos.y() + Math.cos(h) * 2_500);
+			score -= Math.max(0, outAt - 4_500) * Doctrine.ESCAPE_HOME_WEIGHT;
 			// The hull turns slowly, and changing its mind about which way costs more still.
 			score -= Math.abs(Geo.delta(course, h)) * Doctrine.TURN_COST;
 			if (alreadyEvading && Math.abs(Geo.delta(evadeHeading, h)) < Math.toRadians(20)) {
@@ -307,7 +394,7 @@ public final class SonnetSubmarine implements SubmarineController {
 			wanted = since > Doctrine.SEARCH_PING_SECONDS && input.tick() > 30 * 50;
 		} else if (mode == Mode.EVADE) {
 			// They know where we are; take what we can get.
-			wanted = since > 8;
+			wanted = since > Doctrine.EVADE_PING_SECONDS;
 		} else {
 			// An echo tells them where we are, so take one only when we could act on it.
 			boolean shot = readyToShoot(input) && range < Doctrine.PING_WHEN_RANGE_BELOW
@@ -339,12 +426,24 @@ public final class SonnetSubmarine implements SubmarineController {
 			return false;
 		}
 		double bearing = Geo.bearing(pos.x(), pos.y(), enemy.x(), enemy.y());
-		double targetZ = Math.max(enemy.depth(), waters.floor(enemy.x(), enemy.y()) + 25);
+		double aimX = enemy.x();
+		double aimY = enemy.y();
+		if (Doctrine.LEAD_SPEED > 0) {
+			// Where the other boat will be by the time the run gets there, if it holds its course.
+			double run = range / Doctrine.LEAD_SPEED;
+			for (int i = 0; i < 3; i++) {
+				aimX = enemy.x() + enemy.vx() * run * Doctrine.LEAD_FRACTION;
+				aimY = enemy.y() + enemy.vy() * run * Doctrine.LEAD_FRACTION;
+				run = Geo.dist(pos.x(), pos.y(), aimX, aimY) / Doctrine.LEAD_SPEED;
+			}
+		}
+		double targetZ = Math.max(enemy.depth(), waters.floor(aimX, aimY) + 25);
 		if (Doctrine.AIM_DEPTH < 0) {
 			targetZ = Doctrine.AIM_DEPTH;
 		}
-		String mission = String.format(Locale.ROOT, "%.1f,%.1f,%.1f", enemy.x(), enemy.y(), targetZ);
-		output.launchTorpedo(new TorpedoLaunchCommand(bearing, 0.0, 8.0, mission));
+		String mission = String.format(Locale.ROOT, "%.1f,%.1f,%.1f", aimX, aimY, targetZ);
+		double course = Geo.bearing(pos.x(), pos.y(), aimX, aimY);
+		output.launchTorpedo(new TorpedoLaunchCommand(course, 0.0, Doctrine.FUSE_RADIUS, mission));
 		output.publishFiringSolution(new FiringSolution(enemy.x(), enemy.y(),
 				Geo.norm(Math.atan2(enemy.vx(), enemy.vy())), Math.hypot(enemy.vx(), enemy.vy()), 0.9));
 		lastLaunch = input.tick();

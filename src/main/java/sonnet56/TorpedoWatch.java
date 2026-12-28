@@ -24,9 +24,13 @@ final class TorpedoWatch {
 		long launchTick;
 		double closestEcho = 1e9;
 		double previousEcho = 1e9;
+		/** Last time it was heard pinging: a weapon that pings finds us however quiet we are. */
+		long lastPinged = -100_000;
 	}
 
 	private static final long FORGET_TICKS = 4 * 50;
+	/** No engine or propeller is this loud; only a sonar ping is. */
+	private static final double PING_SIGNAL_EXCESS = 80;
 
 	private final List<Heard> heard = new ArrayList<>();
 	private long ourLaunchTick = -100_000;
@@ -73,6 +77,9 @@ final class TorpedoWatch {
 		best.bearing = c.bearing();
 		best.lastTick = tick;
 		best.reports++;
+		if (!c.isActive() && c.signalExcess() > PING_SIGNAL_EXCESS) {
+			best.lastPinged = tick;
+		}
 		if (!best.ours && best.reports >= 20) {
 			if (best.reports == 20) {
 				hostileSeen++;
@@ -84,11 +91,21 @@ final class TorpedoWatch {
 			best.range = c.range();
 			best.lastEcho = tick;
 			best.closestEcho = Math.min(best.closestEcho, c.range());
-		} else if (tick - best.lastEcho > 6 * 50) {
+		} else if (tick - best.lastEcho > 6 * 50 && c.signalExcess() <= PING_SIGNAL_EXCESS) {
 			// Very rough: a running torpedo radiates about 123 dB.
 			double estimate = Math.pow(10, (123 - noiseLevel - c.signalExcess()) / 10.0);
 			best.range = Math.clamp(estimate, 150, 6_000);
 		}
+	}
+
+	/** Whether a noise on this bearing belongs to a weapon we are already following. */
+	boolean tracks(long tick, double bearing) {
+		for (Heard h : heard) {
+			if (tick - h.lastTick <= FORGET_TICKS && Math.abs(Geo.delta(h.bearing, bearing)) < Math.toRadians(6)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void expire(long tick) {
