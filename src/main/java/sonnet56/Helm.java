@@ -208,6 +208,7 @@ final class Helm {
 		// Leaving the arena forfeits, and a turn takes several hundred metres: turn inward early.
 		double edge = waters.edgeDistance(x, y);
 		double caution = EDGE_CAUTION + edgeSlack(500);
+		double planSpeed = Math.max(3.0, Math.max(surge, Math.min(speed, surge + 2.5)));
 		if (edge < caution) {
 			double home = Geo.bearing(x, y, 0, 0);
 			// Close in there is no choice left, and one fixed goal keeps the rudder from dithering.
@@ -215,10 +216,15 @@ final class Helm {
 			if (Math.abs(Geo.delta(home, requested)) > limit) {
 				// Clamp toward the side the bow is already on. Taking the side from the request
 				// flips when it points straight out, and the rudder then never settles.
-				requested = Geo.norm(home + Math.copySign(limit, Geo.delta(home, actualHeading)));
+				double bowSide = Math.copySign(limit, Geo.delta(home, actualHeading));
+				requested = Geo.norm(home + bowSide);
+				// Held to that side we may be steered straight up a bank; take the other if it is open.
+				double ahead = limit > 0 ? fly(x, y, z, actualHeading, planSpeed, requested) : HORIZON;
+				if (ahead < HORIZON && fly(x, y, z, actualHeading, planSpeed, Geo.norm(home - bowSide)) > ahead + 10) {
+					requested = Geo.norm(home - bowSide);
+				}
 			}
 		}
-		double planSpeed = Math.max(3.0, Math.max(surge, Math.min(speed, surge + 2.5)));
 		double turning = Geo.delta(actualHeading, requested);
 		int sign = turning >= 0 ? 1 : -1;
 

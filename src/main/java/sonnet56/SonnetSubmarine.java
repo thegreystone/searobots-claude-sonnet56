@@ -7,7 +7,6 @@ import se.hirt.searobots.api.MatchConfig;
 import se.hirt.searobots.api.MatchContext;
 import se.hirt.searobots.api.Pose;
 import se.hirt.searobots.api.SonarContact;
-import se.hirt.searobots.api.ThermalLayer;
 import se.hirt.searobots.api.TorpedoController;
 import se.hirt.searobots.api.TorpedoLaunchCommand;
 import se.hirt.searobots.api.SubmarineController;
@@ -35,7 +34,6 @@ public final class SonnetSubmarine implements SubmarineController {
 	private Router router;
 	private EnemyTracker enemy;
 	private TorpedoWatch torpedoes;
-	private List<ThermalLayer> layers = List.of();
 	private MatchConfig config;
 
 	private Mode mode = Mode.SEARCH;
@@ -79,7 +77,6 @@ public final class SonnetSubmarine implements SubmarineController {
 	@Override
 	public void onMatchStart(MatchContext context) {
 		config = context.config();
-		layers = context.thermalLayers();
 		waters = new Waters(context.terrain(), config.battleArea());
 		helm = new Helm(waters, config.ratedDepth() + 40);
 		router = new Router(context.terrain(), waters);
@@ -139,7 +136,7 @@ public final class SonnetSubmarine implements SubmarineController {
 		double range = enemy.hasContact() ? Geo.dist(pos.x(), pos.y(), enemy.x(), enemy.y()) : Double.NaN;
 		double heading;
 		double speed;
-		double depth = hidingDepth();
+		double depth = Doctrine.CRUISE_DEPTH;
 
 		if (tick < evadeUntil) {
 			boolean already = mode == Mode.EVADE;
@@ -308,21 +305,6 @@ public final class SonnetSubmarine implements SubmarineController {
 			}
 		}
 		return best;
-	}
-
-	/** Under the main thermal layer when the water allows it; the helm handles the floor. */
-	private double hidingDepth() {
-		ThermalLayer main = null;
-		for (ThermalLayer layer : layers) {
-			if (main == null || layer.gradient() > main.gradient()) {
-				main = layer;
-			}
-		}
-		if (main == null) {
-			return -200;
-		}
-		return Math.clamp(main.bottom() - Doctrine.CRUISE_BELOW_LAYER, Doctrine.CRUISE_DEEPEST,
-				Doctrine.CRUISE_SHALLOWEST);
 	}
 
 	private double[] searchGoal(Vec3 pos) {

@@ -22,6 +22,8 @@ written by Claude Sonnet 5.6.
 ## Tactics
 
 - Listen, holding a steady low speed while searching.
+- Cruise shallow, at 85 m, on the same side of the thermal layer as most other boats. Hiding below
+  the layer meant hearing them and their torpedoes later and getting fewer shots.
 - Stand off at 3.5 to 7 km. Line up silently and ping only when a release is possible.
 - Once the other boat has fired and then stayed quiet for ten minutes, assume it is out of weapons
   and close to as near as 1.2 km to shoot.

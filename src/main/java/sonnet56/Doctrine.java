@@ -28,10 +28,11 @@ final class Doctrine {
 	static double SPENT_MIN_RANGE = 1_200;
 	static double SPENT_OPEN_BELOW = 1_000;
 
-	// Cruising depth: this far below the main thermal layer, within these limits
-	static double CRUISE_BELOW_LAYER = 40;
-	static double CRUISE_DEEPEST = -320;
-	static double CRUISE_SHALLOWEST = -150;
+	/**
+	 * Cruise shallow, up where the others mostly are: below the thermal layer we were harder to hear
+	 * but heard them late, got fewer chances to shoot and were hit more often.
+	 */
+	static double CRUISE_DEPTH = -85;
 	/** Search waypoints sit at this fraction of the arena's size from the centre. */
 	static double SEARCH_RADIUS = 0.35;
 
