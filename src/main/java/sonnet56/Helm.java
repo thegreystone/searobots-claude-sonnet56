@@ -42,6 +42,8 @@ final class Helm {
 	private double checkedRequest = Double.NaN;
 	private double ballast = 0.5;
 	private double turnSense = 1;
+	/** Share of the rudder's effect the hull has left: damage costs it dearly. */
+	private double agility = 1;
 
 	/** The trouble ahead on the chosen course is the arena edge, not the sea floor. */
 	private boolean edgeTrouble;
@@ -60,6 +62,16 @@ final class Helm {
 	Helm(Waters waters, double deepest) {
 		this.waters = waters;
 		this.deepest = deepest;
+	}
+
+	/** A damaged hull answers the rudder weakly, so every turn needs more room. */
+	void damaged(double hullFraction) {
+		agility = 0.4 + 0.6 * hullFraction * hullFraction;
+	}
+
+	/** How much farther out than usual a hull in this state must begin to turn from the edge. */
+	private double edgeSlack(double metresPerLostTurn) {
+		return (1 / agility - 1) * metresPerLostTurn;
 	}
 
 	String debug() {
@@ -122,7 +134,7 @@ final class Helm {
 		if (!astern && trouble < 30) {
 			wantedSpeed = fleeing ? Math.min(speed, Doctrine.FLEE_CAUTION_SPEED) : Math.clamp(speed, 4.0, 7.0);
 		}
-		if (waters.edgeDistance(x, y) < EDGE_CAUTION / 2) {
+		if (waters.edgeDistance(x, y) < EDGE_CAUTION / 2 + edgeSlack(300)) {
 			wantedSpeed = Math.max(wantedSpeed, EDGE_SPEED);
 		}
 		double wantedDepth = Math.clamp(Math.max(depth, depthLimit), deepest, MIN_DEPTH);
@@ -195,10 +207,11 @@ final class Helm {
 			double speed) {
 		// Leaving the arena forfeits, and a turn takes several hundred metres: turn inward early.
 		double edge = waters.edgeDistance(x, y);
-		if (edge < EDGE_CAUTION) {
+		double caution = EDGE_CAUTION + edgeSlack(500);
+		if (edge < caution) {
 			double home = Geo.bearing(x, y, 0, 0);
 			// Close in there is no choice left, and one fixed goal keeps the rudder from dithering.
-			double limit = edge < EDGE_CAUTION / 2 ? 0 : Math.toRadians(80);
+			double limit = edge < caution / 2 ? 0 : Math.toRadians(80);
 			if (Math.abs(Geo.delta(home, requested)) > limit) {
 				// Clamp toward the side the bow is already on. Taking the side from the request
 				// flips when it points straight out, and the rudder then never settles.
@@ -211,7 +224,7 @@ final class Helm {
 
 		// Rock costs hull points, leaving the arena costs the match: this close to the edge the
 		// floor no longer gets a say in where we point.
-		if (edge < EDGE_FORCE) {
+		if (edge < EDGE_FORCE + edgeSlack(300)) {
 			trouble = fly(x, y, z, actualHeading, planSpeed, requested);
 			safeHeading = roundTheRock(x, y, z, actualHeading, requested);
 			edgeTrouble = true;
@@ -227,7 +240,7 @@ final class Helm {
 		for (double offset : OFFSETS) {
 			double h = Geo.norm(requested + sign * Math.toRadians(offset));
 			// An outward course can look clear for the whole horizon and still be a trap.
-			if (edge < EDGE_CAUTION && Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), h)) > Math.toRadians(100)) {
+			if (edge < caution && Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), h)) > Math.toRadians(100)) {
 				continue;
 			}
 			double time = fly(x, y, z, actualHeading, planSpeed, h);
@@ -242,7 +255,7 @@ final class Helm {
 			}
 		}
 		if (bestTime <= Doctrine.CORNERED_SECONDS) {
-			bestHeading = deepestWay(x, y, actualHeading, edge < EDGE_CAUTION);
+			bestHeading = deepestWay(x, y, actualHeading, edge < caution);
 		}
 		safeHeading = bestHeading;
 		trouble = bestTime;
@@ -276,9 +289,10 @@ final class Helm {
 		double h = heading;
 		for (double turned = step; turned <= Math.min(angle, Math.PI); turned += step) {
 			h += way * step;
-			x += Math.sin(h) * TURN_RADIUS * step;
-			y += Math.cos(h) * TURN_RADIUS * step;
-			if (footprint(x, y, h) > z - Doctrine.HARD_GAP) {
+			x += Math.sin(h) * TURN_RADIUS / agility * step;
+			y += Math.cos(h) * TURN_RADIUS / agility * step;
+			// Room to finish the swing counts as much as water: past the edge the match is lost.
+			if (footprint(x, y, h) > z - Doctrine.HARD_GAP || waters.edgeDistance(x, y) < 150) {
 				return false;
 			}
 		}
@@ -313,7 +327,7 @@ final class Helm {
 		double r = yawRate;
 		double px = x;
 		double py = y;
-		double fullRate = 0.004354 * v * v / (1 + 0.05 * v * v);
+		double fullRate = agility * 0.004354 * v * v / (1 + 0.05 * v * v);
 		double response = 1 - Math.exp(-STEP / 30.0);
 		double climb = Math.max(Doctrine.SLOW_CLIMB, 0.15 * v);
 		double startEdge = waters.edgeDistance(x, y);

@@ -224,6 +224,7 @@ public final class SonnetSubmarine implements SubmarineController {
 		boolean silent = mode == Mode.EVADE && Doctrine.EVADE_SILENT != 0
 				&& tick - evadeSince >= Doctrine.EVADE_SPRINT_SECONDS * 50
 				&& tick - threatPinged > Doctrine.PINGED_SECONDS * 50;
+		helm.damaged(input.self().hp() / 1_000.0);
 		helm.drive(tick, dt, pose, input.self().surgeSpeed(), Geo.norm(heading), depth, speed, mode == Mode.EVADE,
 				silent, output);
 		publish(input, output, pos, range, fired);

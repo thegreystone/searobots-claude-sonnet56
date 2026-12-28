@@ -49,6 +49,8 @@ import java.util.SplittableRandom;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Fast local scoreboard: many games in one JVM, scheduled from a queue. Reports only physical
@@ -108,6 +110,13 @@ public final class Arena {
 
 	private static PrintStream TRACE;
 
+	/** Stops games that grind on: the engine's terrain contact can take minutes for a stuck hull. */
+	private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(task -> {
+		var thread = new Thread(task, "watchdog");
+		thread.setDaemon(true);
+		return thread;
+	});
+
 	private static final class Result {
 		String opponent;
 		int game;
@@ -139,6 +148,11 @@ public final class Arena {
 		/** The same, as the error in range to the other boat (positive: we think it farther). */
 		final ArrayList<Double> rangeError = new ArrayList<>();
 		int samples;
+		/** Seconds spent running with nothing of theirs under way for a while. */
+		int falseRun;
+		/** Seconds with one of theirs under way within 1.5 km and us not running. */
+		int missed;
+		long lastHostile = -1_000_000;
 	}
 
 	public static void main(String[] args) throws Exception {
@@ -166,7 +180,9 @@ public final class Arena {
 		PrintStream out = System.out;
 		TRACE = out;
 		System.setOut(new PrintStream(OutputStream.nullOutputStream()));
-		System.setErr(new PrintStream(OutputStream.nullOutputStream()));
+		if (!Boolean.getBoolean("err")) {
+			System.setErr(new PrintStream(OutputStream.nullOutputStream()));
+		}
 
 		var random = new SplittableRandom(master);
 		long[] seeds = new long[games];
@@ -258,11 +274,11 @@ public final class Arena {
 		}
 		String csv = System.getProperty("csv");
 		if (csv != null) {
-			var text = new StringBuilder("opp,game,seed,outcome,ourHp,theirHp,enemy,self,ground,fired,hits,theirFired,theirHits,seconds,wallMs,forfeit\n");
+			var text = new StringBuilder("opp,game,seed,outcome,ourHp,theirHp,enemy,self,ground,fired,hits,theirFired,theirHits,seconds,wallMs,forfeit,falseRun,missed\n");
 			for (Result r : results) {
-				text.append(String.format(Locale.ROOT, "%s,%d,%x,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.0f,%d,%s%n", r.opponent, r.game,
+				text.append(String.format(Locale.ROOT, "%s,%d,%x,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.0f,%d,%s,%d,%d%n", r.opponent, r.game,
 						r.seed, r.outcome, r.ourHp, r.theirHp, r.enemyHits, r.selfHits, r.ground, r.fired, r.fishHits,
-						r.theirFired, r.theirHits, r.seconds, r.wallMs, r.forfeit == null ? "" : r.forfeit.replace(',', ';')));
+						r.theirFired, r.theirHits, r.seconds, r.wallMs, r.forfeit == null ? "" : r.forfeit.replace(',', ';'), r.falseRun, r.missed));
 			}
 			Files.writeString(Path.of(csv), text);
 		}
@@ -372,7 +388,7 @@ public final class Arena {
 		Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
 	}
 
-	private static GeneratedWorld load(MatchConfig config, Path file) throws IOException {
+	static GeneratedWorld load(MatchConfig config, Path file) throws IOException {
 		try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 1 << 16))) {
 			int cols = in.readInt();
 			int rows = in.readInt();
@@ -432,8 +448,30 @@ public final class Arena {
 			inner.onMatchStart(context);
 		}
 
+		/** Sudden loud passive contacts: tick, bearing, signal excess, rise over the last five seconds. */
+		final ArrayList<double[]> jumps = new ArrayList<>();
+		private final ArrayList<double[]> recent = new ArrayList<>();
+
 		@Override
 		public void onTick(SubmarineInput input, SubmarineOutput output) {
+			long now = input.tick();
+			recent.removeIf(e -> now - e[0] > 250);
+			for (var c : input.sonarContacts()) {
+				if (c.classification() == SonarContact.Classification.TORPEDO) {
+					continue;
+				}
+				double before = 5;
+				for (double[] e : recent) {
+					if (Math.abs(Geo.delta(e[1], c.bearing())) < Math.toRadians(12) && now - e[0] > 5) {
+						before = Math.max(before, e[2]);
+					}
+				}
+				double rise = c.signalExcess() - before;
+				if (rise >= 12 && c.signalExcess() >= 20 && (jumps.isEmpty() || now - jumps.getLast()[0] > 25)) {
+					jumps.add(new double[] {now, c.bearing(), c.signalExcess(), rise});
+				}
+				recent.add(new double[] {now, c.bearing(), c.signalExcess()});
+			}
 			for (var c : input.sonarContacts()) {
 				note(input.tick(), c);
 			}
@@ -511,6 +549,24 @@ public final class Arena {
 		}
 	}
 
+	/** Whether enough rock lies on the straight line between two points to stop even a ping. */
+	private static boolean screened(TerrainMap terrain, Vec3 a, Vec3 b) {
+		int n = (int) (Geo.dist(a.x(), a.y(), b.x(), b.y()) / 25.0);
+		double rock = 0;
+		for (int i = 1; i < n; i++) {
+			double t = (double) i / n;
+			double over = terrain.elevationAt(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t)
+					- (a.z() + (b.z() - a.z()) * t);
+			if (over > 0) {
+				rock += 5 * Math.min(1.0, over / 50.0);
+				if (rock > 4) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	private static Result play(String opponent, int game, long seed, int minutes) throws Exception {
 		var config = MatchConfig.withDefaults(seed).withMatchDurationTicks(minutes * 60 * 50);
 		var world = world(config);
@@ -544,19 +600,70 @@ public final class Arena {
 			final Map<Integer, Long> detected = new HashMap<>();
 			final Map<Integer, Double> pinged = new HashMap<>();
 			final Map<Integer, Double> fromCentre = new HashMap<>();
+			final Map<Integer, String> situation = new HashMap<>();
 			/** Physical events of each hostile weapon: pings, seconds under way, summed speed. */
 			final Map<Integer, double[]> flight = new HashMap<>();
 			/** Our situation at each launch, and how close each of ours later came back to us. */
 			final Map<Integer, String> ourLaunch = new HashMap<>();
 			final Map<Integer, Double> ourReturn = new HashMap<>();
 
+			private final Map<Integer, double[]> theirBirths = new HashMap<>();
+			private boolean wasRunning;
+
 			@Override
 			public void onTick(long tick, List<SubmarineSnapshot> subs, List<TorpedoSnapshot> torps) {
+				if (Boolean.getBoolean("jumps")) {
+					for (var t : torps) {
+						if (t.ownerId() != ourSlot && !theirBirths.containsKey(t.id())) {
+							var a = subs.get(ourSlot).pose().position();
+							var b = subs.get(1 - ourSlot).pose().position();
+							theirBirths.put(t.id(), new double[] {tick, Geo.bearing(a.x(), a.y(), b.x(), b.y()),
+									Math.hypot(b.x() - a.x(), b.y() - a.y())});
+						}
+					}
+				}
 				r.seconds = tick / 50.0;
 				var mine = subs.get(ourSlot);
 				var other = subs.get(1 - ourSlot);
 				if (trace) {
 					print(tick, mine, other, torps);
+				}
+				if (tick % 50 == 0) {
+					var me = mine.pose().position();
+					boolean near = false;
+					for (var t : torps) {
+						if (t.ownerId() != ourSlot && t.alive() && !t.detonated()) {
+							r.lastHostile = tick;
+							near |= t.pose().position().distanceTo(me) < 1_500;
+						}
+					}
+					boolean running = mine.status().startsWith("EVADE");
+					// What set off a run with nothing of theirs about: the bearing next to what is there.
+					int at = mine.status().indexOf(" b");
+					if (Boolean.getBoolean("alarms") && running && !wasRunning && tick - r.lastHostile > 95 * 50 && at > 0) {
+						double b = Math.toRadians(Double.parseDouble(mine.status().substring(at + 2).split(" ")[0]));
+						var them = other.pose().position();
+						var line = new StringBuilder(String.format(Locale.ROOT, "ALARM %s %d %.0f them %.0f %.0f %.0f ours", r.opponent,
+								r.game, tick / 50.0,
+								Math.toDegrees(Math.abs(Geo.delta(b, Geo.bearing(me.x(), me.y(), them.x(), them.y())))),
+								me.distanceTo(them), other.speed()));
+						for (var t : torps) {
+							if (t.ownerId() == ourSlot && t.alive() && !t.detonated()) {
+								var p = t.pose().position();
+								line.append(String.format(Locale.ROOT, " %.0f/%.0f/%.0f",
+										Math.toDegrees(Math.abs(Geo.delta(b, Geo.bearing(me.x(), me.y(), p.x(), p.y())))),
+										me.distanceTo(p), (tick - born.getOrDefault(t.id(), tick)) / 50.0));
+							}
+						}
+						TRACE.println(line);
+					}
+					wasRunning = running;
+					if (running && tick - r.lastHostile > 95 * 50) {
+						r.falseRun++;
+					}
+					if (near && !running && mine.hp() > 0) {
+						r.missed++;
+					}
 				}
 				if (tick % 100 == 0) {
 					r.samples++;
@@ -591,6 +698,10 @@ public final class Arena {
 									mine.contactEstimates().isEmpty() ? "blind" : "tracking"));
 							launched.put(t.id(), tick);
 							pinged.put(t.id(), us.sincePing(tick));
+							var o = other.pose().position();
+							String doing = mine.status().isEmpty() ? "?" : mine.status().split(" ")[0];
+							situation.put(t.id(), (screened(ground, a, o)
+									? "screened " : "open ") + doing);
 							fromCentre.put(t.id(), Math.hypot(a.x(), a.y()));
 						}
 						if (!detected.containsKey(t.id()) && !us.heard.isEmpty()) {
@@ -609,10 +720,14 @@ public final class Arena {
 								r.theirHits++;
 							}
 							if (Boolean.getBoolean("salvo")) {
-								TRACE.printf(Locale.ROOT, "SALVO %s %s %d %.0f %.0f %.1f %.1f %.0f %.0f %.1f %.0f%n", r.opponent, atLaunch.get(t.id()), hit ? 1 : 0,
+								TRACE.printf(Locale.ROOT, "SALVO %s %s %d %.0f %.0f %.1f %.1f %.0f %.0f %.1f %.0f %d%n", r.opponent, atLaunch.get(t.id()), hit ? 1 : 0,
 										theirClosest.get(t.id()), reacted.containsKey(t.id()) ? reacted.get(t.id()) / 50.0 : -1,
 										detected.containsKey(t.id()) ? detected.get(t.id()) / 50.0 : -1, pinged.get(t.id()),
-										f[0], f[1] / 50.0, f[2] / Math.max(1, f[1]), fromCentre.get(t.id()));
+										f[0], f[1] / 50.0, f[2] / Math.max(1, f[1]), fromCentre.get(t.id()), r.game);
+									TRACE.printf(Locale.ROOT, "SITU %s %.0f %s %d %.0f%n", r.opponent,
+											Math.hypot(other.pose().position().x() - mine.pose().position().x(),
+													other.pose().position().y() - mine.pose().position().y()),
+											situation.get(t.id()), hit ? 1 : 0, launched.get(t.id()) / 50.0);
 							}
 						}
 						continue;
@@ -786,11 +901,38 @@ public final class Arena {
 
 			@Override
 			public void onMatchEnd() {
+				if (!Boolean.getBoolean("jumps")) {
+					return;
+				}
+				for (var launch : theirBirths.values()) {
+					double se = -1;
+					double rise = 0;
+					for (var j : ours.jumps) {
+						if (j[0] >= launch[0] - 25 && j[0] <= launch[0] + 100
+								&& Math.abs(Geo.delta(j[1], launch[1])) < Math.toRadians(8)) {
+							se = Math.max(se, j[2]);
+							rise = Math.max(rise, j[3]);
+						}
+					}
+					TRACE.printf(Locale.ROOT, "LAUNCHJUMP %s %.0f %.0f %.0f%n", r.opponent, launch[2], se, rise);
+				}
+				for (var j : ours.jumps) {
+					boolean near = theirBirths.values().stream().anyMatch(l -> j[0] >= l[0] - 25 && j[0] <= l[0] + 100
+							&& Math.abs(Geo.delta(j[1], l[1])) < Math.toRadians(8));
+					if (!near) {
+						TRACE.printf(Locale.ROOT, "OTHERJUMP %s %.0f %.0f %.0f%n", r.opponent, j[0] / 50.0, j[2], j[3]);
+					}
+				}
 			}
 		};
 
 		long began = System.currentTimeMillis();
+		var guard = WATCHDOG.schedule(() -> {
+			TRACE.printf(Locale.ROOT, "STUCK %s:%d seed %x stopped at %.0fs%n", r.opponent, r.game, r.seed, r.seconds);
+			sim.stop();
+		}, Integer.getInteger("limit", 900), TimeUnit.SECONDS);
 		sim.run(world, controllers, List.of(VehicleConfig.submarine(), VehicleConfig.submarine()), listener);
+		guard.cancel(false);
 		r.wallMs = System.currentTimeMillis() - began;
 
 		var outcome = sim.matchOutcome();
