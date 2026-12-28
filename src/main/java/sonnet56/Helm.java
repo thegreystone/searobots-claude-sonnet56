@@ -23,6 +23,8 @@ final class Helm {
 	private static final double EDGE_FORCE = 650.0;
 	/** Speed we keep up near the edge: a slow hull cannot turn, and the current carries it out. */
 	private static final double EDGE_SPEED = 7.0;
+	/** This close to the edge and still headed out, turning is no longer enough. */
+	private static final double LAST_DITCH = 300.0;
 	/** Radius of the circle the hull turns in at full rudder and that speed. */
 	private static final double TURN_RADIUS = 130.0;
 
@@ -130,7 +132,11 @@ final class Helm {
 			nextBacking = backingUntil + 45 * 50;
 			stalledSince = -1;
 		}
-		boolean astern = tick < backingUntil;
+		// Pointed out of the arena with no room left to swing round: stop, and go back the way we
+		// came. This is what saves a hull that rock will not let turn.
+		boolean overboard = waters.edgeDistance(x, y) < LAST_DITCH + edgeSlack(100)
+				&& Math.abs(Geo.delta(Geo.bearing(x, y, 0, 0), pose.heading())) > Math.toRadians(100);
+		boolean astern = overboard || tick < backingUntil;
 		if (!astern && trouble < 30) {
 			wantedSpeed = fleeing ? Math.min(speed, Doctrine.FLEE_CAUTION_SPEED) : Math.clamp(speed, 4.0, 7.0);
 		}
@@ -298,7 +304,7 @@ final class Helm {
 			x += Math.sin(h) * TURN_RADIUS / agility * step;
 			y += Math.cos(h) * TURN_RADIUS / agility * step;
 			// Room to finish the swing counts as much as water: past the edge the match is lost.
-			if (footprint(x, y, h) > z - Doctrine.HARD_GAP || waters.edgeDistance(x, y) < 150) {
+			if (footprint(x, y, h) > z - Doctrine.HARD_GAP || waters.edgeDistance(x, y) < 400) {
 				return false;
 			}
 		}
