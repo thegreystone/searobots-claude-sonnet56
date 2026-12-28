@@ -23,6 +23,8 @@ final class Helm {
 	private static final double EDGE_FORCE = 650.0;
 	/** Speed we keep up near the edge: a slow hull cannot turn, and the current carries it out. */
 	private static final double EDGE_SPEED = 7.0;
+	/** Radius of the circle the hull turns in at full rudder and that speed. */
+	private static final double TURN_RADIUS = 130.0;
 
 	private final Waters waters;
 	private final double deepest;
@@ -211,7 +213,7 @@ final class Helm {
 		// floor no longer gets a say in where we point.
 		if (edge < EDGE_FORCE) {
 			trouble = fly(x, y, z, actualHeading, planSpeed, requested);
-			safeHeading = requested;
+			safeHeading = roundTheRock(x, y, z, actualHeading, requested);
 			edgeTrouble = true;
 			lastFloor = waters.floor(x, y);
 			depthLimit = pathFloor + Doctrine.FLOOR_GAP;
@@ -247,6 +249,40 @@ final class Helm {
 		edgeTrouble = bestMetEdge;
 		lastFloor = waters.floor(x, y);
 		depthLimit = bestFloor + Doctrine.FLOOR_GAP;
+	}
+
+	/**
+	 * The heading to steer for on the way to {@code target}: the shorter way round, unless that
+	 * sweeps into rock and the longer way does not. Pressed against a ridge the hull cannot turn,
+	 * and slides along it instead.
+	 */
+	private double roundTheRock(double x, double y, double z, double heading, double target) {
+		double turn = Geo.delta(heading, target);
+		if (Math.abs(turn) < Math.toRadians(30)) {
+			return target;
+		}
+		double way = Math.signum(turn);
+		if (turnClear(x, y, z, heading, way, Math.abs(turn))
+				|| !turnClear(x, y, z, heading, -way, Geo.TAU - Math.abs(turn))) {
+			return target;
+		}
+		// Far enough round that way for the rudder to take it, and no further.
+		return Geo.norm(heading - way * Math.min(Geo.TAU - Math.abs(turn), Math.toRadians(100)));
+	}
+
+	/** Whether a hull at manoeuvring speed can swing this far one way without meeting the floor. */
+	private boolean turnClear(double x, double y, double z, double heading, double way, double angle) {
+		double step = Math.toRadians(15);
+		double h = heading;
+		for (double turned = step; turned <= Math.min(angle, Math.PI); turned += step) {
+			h += way * step;
+			x += Math.sin(h) * TURN_RADIUS * step;
+			y += Math.cos(h) * TURN_RADIUS * step;
+			if (footprint(x, y, h) > z - Doctrine.HARD_GAP) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Every course is about to fail, so what is asked no longer matters: make for deep water. */
