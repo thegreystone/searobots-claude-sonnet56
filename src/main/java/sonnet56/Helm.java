@@ -51,8 +51,6 @@ final class Helm {
 	private boolean edgeTrouble;
 	/** Backing away from rock is committed to for a while, or it only creeps closer. */
 	private long backingUntil = -1;
-	/** In the powered part of a pulse-and-glide cycle. */
-	private boolean pulsing = true;
 	private long nextBacking;
 	private long stalledSince = -1;
 
@@ -81,24 +79,13 @@ final class Helm {
 	}
 
 	/**
-	 * Seconds for which a turn from here onto {@code target} stays clear of floor and edge, up to
-	 * {@link #HORIZON}.
-	 */
-	double clearSeconds(Pose pose, double surge, double target) {
-		return fly(pose.position().x(), pose.position().y(), pose.position().z(), pose.heading(),
-				Math.max(8.0, surge), target);
-	}
-
-	/**
 	 * @param speed
 	 *            requested speed in m/s
 	 * @param fleeing
 	 *            something is chasing us, so losing way is dangerous too
-	 * @param silent
-	 *            coast with the clutch out, whatever speed is asked for
 	 */
 	void drive(long tick, double dt, Pose pose, double surge, double heading, double depth, double speed,
-			boolean fleeing, boolean silent, SubmarineOutput out) {
+			boolean fleeing, SubmarineOutput out) {
 		double x = pose.position().x();
 		double y = pose.position().y();
 		double z = pose.position().z();
@@ -126,7 +113,7 @@ final class Helm {
 		boolean stalled = stalledSince >= 0 && tick - stalledSince > 20 * 50;
 		// Far-off trouble can wait: the next few checks usually find a way round it. Backing is no
 		// answer to the arena edge: only turning is.
-		boolean rockAhead = !edgeTrouble && trouble < (fleeing ? Doctrine.FLEE_ASTERN_SECONDS : 9);
+		boolean rockAhead = !fleeing && !edgeTrouble && trouble < 9;
 		if (tick >= nextBacking && (stalled || rockAhead && surge > Doctrine.BACK_ABOVE_SPEED)) {
 			backingUntil = tick + (long) (Doctrine.BACK_SECONDS * 50);
 			nextBacking = backingUntil + 45 * 50;
@@ -183,7 +170,7 @@ final class Helm {
 		if (astern) {
 			out.setEngineClutch(true);
 			out.setThrottle(-1.0);
-		} else if (wantedSpeed <= 0 || silent || glide(surge, wantedSpeed, fleeing)) {
+		} else if (wantedSpeed <= 0) {
 			out.setEngineClutch(false);
 			out.setThrottle(0);
 		} else {
@@ -193,20 +180,6 @@ final class Helm {
 			double throttle = Math.clamp(cruise + (wantedSpeed - surge) * 0.15, 0.0, 1.0);
 			out.setThrottle(throttle);
 		}
-	}
-
-	/** Whether this is the silent part of the cycle: clutch out, way carrying us on. */
-	private boolean glide(double surge, double wanted, boolean fleeing) {
-		if (Doctrine.GLIDE == 0 || fleeing || trouble < 30) {
-			pulsing = true;
-			return false;
-		}
-		if (surge < wanted - Doctrine.GLIDE_BELOW) {
-			pulsing = true;
-		} else if (surge > wanted + Doctrine.GLIDE_ABOVE) {
-			pulsing = false;
-		}
-		return !pulsing;
 	}
 
 	private void check(double x, double y, double z, double actualHeading, double surge, double requested,
