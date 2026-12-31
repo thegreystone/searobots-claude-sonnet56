@@ -3,6 +3,10 @@ package sonnet56;
 /** The tunable numbers, in one place. Not final so the local test harness can sweep them. */
 final class Doctrine {
 
+	// Range keeping: close in beyond the first, back off inside the second
+	static double CLOSE_ABOVE = 6_700;
+	static double OPEN_BELOW = 3_500;
+
 	// Weapons release
 	static double FIRE_MIN_RANGE = 3_500;
 	static double FIRE_MAX_RANGE = 7_000;
@@ -11,30 +15,26 @@ final class Doctrine {
 	static int MAX_IN_WATER = 2;
 	static double FIX_FRESH_SECONDS = 1.0;
 
+	static double FUSE_RADIUS = 8;
+
 	// Once they have fired this many heard shots and then stayed quiet this long, close right in.
 	static int SPENT_SHOTS = 2;
 	static double SPENT_QUIET_SECONDS = 600;
 	static double SPENT_MIN_RANGE = 1_200;
 	static double SPENT_OPEN_BELOW = 1_000;
 
-	// Cruising depth: this far below the main thermal layer, within these limits
-	static double CRUISE_BELOW_LAYER = 40;
-	static double CRUISE_DEEPEST = -320;
-	static double CRUISE_SHALLOWEST = -150;
+	/**
+	 * Cruise shallow, up where the others mostly are: below the thermal layer we were harder to hear
+	 * but heard them late, got fewer chances to shoot and were hit more often.
+	 */
+	static double CRUISE_DEPTH = -85;
 	/** Search waypoints sit at this fraction of the arena's size from the centre. */
 	static double SEARCH_RADIUS = 0.35;
 
-	// One of ours gone astray: 0 = ignore, 1 = run from it, 2 = go quiet and step aside
-	static int STRAY_RESPONSE = 0;
-	static double STRAY_AGE_SECONDS = 30;
-	static double STRAY_ANGLE_DEGREES = 70;
-	static double STRAY_RANGE = 1_500;
-	static double STRAY_QUIET_SPEED = 3;
-
-	// Positioning
-	/** Angle off the enemy bearing while lining up a shot: less to turn if we must run. */
-	static double LINE_UP_OFFSET_DEGREES = 0;
 	static double STATION_RANGE = 5_000;
+	/** Angle off the enemy bearing held on station, inside and outside that range. */
+	static double STATION_INNER_DEGREES = 105;
+	static double STATION_OUTER_DEGREES = 70;
 
 	// Speeds, m/s
 	static double SEARCH_SPEED = 4.0;
@@ -53,26 +53,29 @@ final class Doctrine {
 	static double VAGUE_SPREAD = 400;
 	static double VAGUE_PING_SECONDS = 30;
 
-	// Evasion: preferred angle between our course and the bearing to an incoming torpedo
-	static double ESCAPE_ANGLE_DEGREES = 170;
+	/** Beyond this distance from the middle, manoeuvre on the inward side (0 = off). */
+	static double HOME_SIDE_RADIUS = 2_000;
 
-	static double TURN_COST = 60;
+	/** While evading, ping this often. */
+	static double EVADE_PING_SECONDS = 8;
 
-	/** Depth given to a launch as its aim point; zero means the depth of the last echo. */
-	static double AIM_DEPTH = 0;
+	static double TURN_COST = 30;
+	static double ESCAPE_ANGLE_WEIGHT = 400;
+	/** Water with a floor above this ends an escape course. */
+	static double ESCAPE_FLOOR = -68;
+	/** Value of each metre of rock between an incoming weapon and the course ahead. */
+	static double ESCAPE_TERRAIN_WEIGHT = 0.6;
+	static double EVADE_DEPTH = -300;
+
 	/** Do not release from deeper than this. */
 	static double DEEPEST_RELEASE = -400;
 	static double RELEASE_KEEL_ROOM = 35;
 
 	/** Value of each metre of open deep water along an escape course. */
-	static double RUNWAY_WEIGHT = 0.12;
+	static double RUNWAY_WEIGHT = 0.08;
 
-	/** While fleeing, back the engine only when a collision is predicted this soon (seconds). */
-	static double FLEE_ASTERN_SECONDS = 0;
 	/** While fleeing, the speed we ease down to when rough ground is predicted. */
 	static double FLEE_CAUTION_SPEED = 7;
-	/** Penalty per second that the turn onto an escape course fails to stay clear. */
-	static double ESCAPE_PATH_WEIGHT = 0;
 
 	/**
 	 * How long we keep running after the last time a hostile torpedo was heard. A weapon that has
@@ -99,9 +102,6 @@ final class Doctrine {
 	static double CORNERED_TURN_COST = 8;
 	/** Blow ballast when the floor is closer than this under the hull. */
 	static double BLOW_CLEARANCE = 20;
-
-	/** Ping for a shot only when everything else is already in place (1 = on). */
-	static double PING_WHEN_ALIGNED = 1;
 
 	private Doctrine() {
 	}

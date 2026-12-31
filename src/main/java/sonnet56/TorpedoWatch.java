@@ -20,13 +20,13 @@ final class TorpedoWatch {
 		long lastEcho = -100_000;
 		int reports;
 		boolean ours;
-		double launchBearing = Double.NaN;
 		long launchTick;
-		double closestEcho = 1e9;
 		double previousEcho = 1e9;
 	}
 
 	private static final long FORGET_TICKS = 4 * 50;
+	/** No engine or propeller is this loud; only a sonar ping is. */
+	private static final double PING_SIGNAL_EXCESS = 80;
 
 	private final List<Heard> heard = new ArrayList<>();
 	private long ourLaunchTick = -100_000;
@@ -63,8 +63,7 @@ final class TorpedoWatch {
 					&& (Math.abs(Geo.delta(ownHeading, c.bearing())) < Math.toRadians(50)
 							|| Math.abs(Geo.delta(ourLaunchBearing, c.bearing())) < Math.toRadians(40))) {
 				best.ours = true;
-				best.launchBearing = ourLaunchBearing;
-				best.launchTick = ourLaunchTick;
+					best.launchTick = ourLaunchTick;
 				ourUnclaimed--;
 			}
 			best.bearing = c.bearing();
@@ -83,12 +82,21 @@ final class TorpedoWatch {
 			best.previousEcho = best.range;
 			best.range = c.range();
 			best.lastEcho = tick;
-			best.closestEcho = Math.min(best.closestEcho, c.range());
-		} else if (tick - best.lastEcho > 6 * 50) {
+		} else if (tick - best.lastEcho > 6 * 50 && c.signalExcess() <= PING_SIGNAL_EXCESS) {
 			// Very rough: a running torpedo radiates about 123 dB.
 			double estimate = Math.pow(10, (123 - noiseLevel - c.signalExcess()) / 10.0);
 			best.range = Math.clamp(estimate, 150, 6_000);
 		}
+	}
+
+	/** Whether a noise on this bearing belongs to a weapon we are already following. */
+	boolean tracks(long tick, double bearing) {
+		for (Heard h : heard) {
+			if (tick - h.lastTick <= FORGET_TICKS && Math.abs(Geo.delta(h.bearing, bearing)) < Math.toRadians(6)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void expire(long tick) {
@@ -119,21 +127,6 @@ final class TorpedoWatch {
 	 */
 	boolean spent(long tick, int shots, double quietSeconds) {
 		return hostileSeen >= shots && tick - lastHostileTick > quietSeconds * 50;
-	}
-
-	/**
-	 * One of ours that is no longer going where we sent it and is close by, or null. A weapon that
-	 * loses its target may well find us instead.
-	 */
-	Heard straying(long tick) {
-		for (Heard h : heard) {
-			if (h.ours && h.reports >= 20 && tick - h.launchTick > Doctrine.STRAY_AGE_SECONDS * 50
-					&& h.range < Doctrine.STRAY_RANGE && Math.abs(
-							Geo.delta(h.bearing, h.launchBearing)) > Math.toRadians(Doctrine.STRAY_ANGLE_DEGREES)) {
-				return h;
-			}
-		}
-		return null;
 	}
 
 	int hostileCount() {
